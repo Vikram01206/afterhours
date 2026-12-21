@@ -40,6 +40,7 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
   const [showAuth, setShowAuth] = useState(false);
   const [editTarget, setEditTarget] = useState<RoomSettingsTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [roomName, setRoomName] = useState('');
   const [roomDesc, setRoomDesc] = useState('');
   const [isPublic, setIsPublic] = useState(true);
@@ -99,12 +100,12 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setBusy(true);
-    setFormError(null);
+    setDeleteError(null);
     try {
       await deleteRoom(deleteTarget.code);
       setDeleteTarget(null);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to delete room.');
+      setDeleteError(err instanceof Error ? err.message : 'Unable to delete room.');
     } finally {
       setBusy(false);
     }
@@ -705,10 +706,14 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
               <p className="mt-2 text-xs text-[var(--ink-secondary)]">
                 This permanently removes room <span className="font-mono-num text-[var(--brass)]">{deleteTarget.code}</span>, its song history, doodles, and uploaded tracks.
               </p>
+              {deleteError && <p className="mt-3 text-xs text-red-300">{deleteError}</p>}
               <div className="mt-6 flex items-center justify-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setDeleteTarget(null)}
+                  onClick={() => {
+                    setDeleteTarget(null);
+                    setDeleteError(null);
+                  }}
                   className="rounded-full border border-[var(--hairline)] px-4 py-2 text-xs text-[var(--ink-secondary)]"
                 >
                   Cancel
