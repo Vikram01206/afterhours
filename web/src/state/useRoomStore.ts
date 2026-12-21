@@ -1,0 +1,1088 @@
+import { create } from 'zustand';
+import {
+  EMPTY_BALLOT,
+  EMPTY_PLAYBACK,
+  EMPTY_QUEUE,
+  SYNC_CONSTANTS,
+  ServerClock,
+  effectivePositionAt,
+  msUntilAnchor,
+  type AuthResponse,
+  type AuthUser,
+  type BallotState,
+  type ChatMessage,
+  type ControlAction,
+  type DoodleStroke,
+  type JoinRoomResponse,
+  type LyricPin,
+  type LyricsPayload,
+  type RoomActivity,
+  type RoomHistoryEntry,
+  type RoomMember,
+  type RoomPlayback,
+  type RoomQueue,
+  type RoomSummary,
+  type UnifiedTrack,
+  type WsClientFrame,
+  type WsServerFrame,
+} from '@afterhours/shared';
+import { audioEngine, type SyncTelemetry } from '../audio/engine';
+import { ambientBed, type AmbientMode } from '../audio/ambient';
+import { apiUrl, wsUrl } from '../config';
+
+const PROFILE_KEY = 'afterhours:displayName';
+const SESSION_KEY = 'afterhours:session';
+const AUTH_TOKEN_KEY = 'afterhours:authToken';
+
+interface SavedSession {
+  code: string;
+  token: string;
+  displayName: string;
+}
+
+export interface LiveReaction {
+  id: string;
+  symbol: string;
+  by: string;
+  xPercent: number;
+}
+
+export interface LiveToast {
+  id: string;
+  title: string;
+  subtitle?: string;
+  tone?: 'brass' | 'neutral' | 'error';
+}
+
+export interface RoomStoreState {
+  // Local zero-login profile
+  displayName: string;
+  setDisplayName: (name: string) => void;
+  toasts: LiveToast[];
+  pushToast: (toast: Omit<LiveToast, 'id'>) => void;
+  dismissToast: (id: string) => void;
+
+  // Account (optional — guest-first!)
+  authUser: AuthUser | null;
+  authToken: string | null;
+  initAuth: () => Promise<void>;
+  register: (opts: { email: string; displayName: string; password: string }) => Promise<void>;
+  login: (opts: { email: string; password: string }) => Promise<void>;
+  logout: () => Promise<void>;
+
+  // Lobby
+  rooms: RoomSummary[];
+  myRooms: RoomSummary[];
+  lobbyLoading: boolean;
+  lobbyError: string | null;
+  fetchRooms: () => Promise<void>;
+
+  // Active room
+  code: string | null;
+  roomName: string;
+  roomDescription: string;
+  isPublic: boolean;
+  ownerUserId: string | null;
+  ownerName: string | null;
+  token: string | null;
+  you: RoomMember | null;
+  members: RoomMember[];
+  maxMembers: number;
+  hostOnlyControl: boolean;
+  autoplayEnabled: boolean;
+  crossfadeSec: number;
+  playback: RoomPlayback;
+  queue: RoomQueue;
+  ballot: BallotState;
+  messages: ChatMessage[];
+  typingNames: Record<string, string>;
+  doodles: DoodleStroke[];
+  floatingDoodles: DoodleStroke[];
+  lyricPins: LyricPin[];
+  uploads: UnifiedTrack[];
+  history: RoomHistoryEntry[];
+  activity: RoomActivity[];
+  reactions: LiveReaction[];
+
+  // Sync & connection
+  connection: 'offline' | 'connecting' | 'live';
+  clockSynced: boolean;
+  roundTripMs: number;
+  telemetry: SyncTelemetry;
+  error: string | null;
+
+  // Local audio player state
+  audioStatus: 'idle' | 'loading' | 'playing' | 'paused' | 'error';
+  audioError: string | null;
+  playheadSec: number;
+  durationSec: number;
+  volume: number;
+  muted: boolean;
+  locallyPaused: boolean;
+  autoplayBlocked: boolean;
+  ambientMode: AmbientMode;
+  ambientVolume: number;
+
+  // Lyrics
+  lyrics: LyricsPayload | null;
+  lyricsLoading: boolean;
+  lyricOffsetSec: number;
+  setLyricOffsetSec: (sec: number) => void;
+
+  // Actions
+  createRoom: (opts: { name?: string; description?: string; isPublic?: boolean; displayName: string; hostOnlyControl?: boolean }) => Promise<string>;
+  updateRoom: (code: string, patch: { name?: string; description?: string; isPublic?: boolean; hostOnlyControl?: boolean; autoplayEnabled?: boolean; crossfadeSec?: number; maxMembers?: number }) => Promise<void>;
+  deleteRoom: (code: string) => Promise<void>;
+  clearHistory: (code: string) => Promise<void>;
+  joinRoom: (code: string, displayName: string) => Promise<string>;
+  tryResumeSession: (code: string) => boolean;
+  leaveRoom: () => void;
+  sendControl: (action: ControlAction) => void;
+  togglePlayLocalOrRoom: () => void;
+  unlockAudio: () => void;
+  setVolume: (vol: number, muted?: boolean) => void;
+  setAmbient: (mode: AmbientMode, vol?: number) => void;
+
+  // Social actions
+  nominateTrack: (track: UnifiedTrack) => void;
+  toggleVote: (candidateId: string) => void;
+  removeCandidate: (candidateId: string) => void;
+  lockBallotNow: () => void;
+  voteSkip: () => void;
+  sendChat: (text: string, replyToId?: string | null) => void;
+  sendTyping: (isTyping: boolean) => void;
+  sendReaction: (symbol: string) => void;
+  sendDoodleStroke: (stroke: Omit<DoodleStroke, 'memberId' | 'displayName' | 'createdAtMs'>) => void;
+  undoDoodle: () => void;
+  clearDoodle: () => void;
+  pinLyric: (lineTimeMs: number, text: string) => void;
+  uploadAudio: (file: File) => Promise<UnifiedTrack>;
+  searchTracks: (query: string) => Promise<UnifiedTrack[]>;
+  fetchLyricsFor: (track: UnifiedTrack, preferredSource?: string | null) => Promise<void>;
+  clearError: () => void;
+}
+
+const clock = new ServerClock();
+let socket: WebSocket | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let pingInterval: ReturnType<typeof setInterval> | null = null;
+let syncInterval: ReturnType<typeof setInterval> | null = null;
+let anchorTimer: ReturnType<typeof setTimeout> | null = null;
+let wsLoopId = 0;
+let lastFetchedLyricsTrackId: string | null = null;
+let pendingAnchorKey: string | null = null;
+const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const transientTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function scheduleTransient(fn: () => void, ms: number): void {
+  const t = setTimeout(() => {
+    transientTimers.delete(t);
+    fn();
+  }, ms);
+  transientTimers.add(t);
+}
+
+function clearTransientTimers(): void {
+  for (const t of typingTimers.values()) clearTimeout(t);
+  typingTimers.clear();
+  for (const t of transientTimers) clearTimeout(t);
+  transientTimers.clear();
+}
+
+function readInitialAuthToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function readInitialName(): string {
+  try {
+    return localStorage.getItem(PROFILE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function sendFrame(frame: WsClientFrame): void {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify(frame));
+  }
+}
+
+function clearTimers(): void {
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  if (pingInterval) clearInterval(pingInterval);
+  if (syncInterval) clearInterval(syncInterval);
+  if (anchorTimer) clearTimeout(anchorTimer);
+  reconnectTimer = null;
+  pingInterval = null;
+  syncInterval = null;
+  anchorTimer = null;
+  pendingAnchorKey = null;
+}
+
+function disconnectSocket(): void {
+  wsLoopId++;
+  clearTimers();
+  const s = socket;
+  socket = null;
+  if (s && s.readyState <= WebSocket.OPEN) s.close(1000, 'leave');
+}
+
+export const useRoomStore = create<RoomStoreState>()((set, get) => {
+  // Bind audio engine callbacks once
+  audioEngine.onTimeUpdate = (sec, dur) => {
+    set((s) => ({
+      playheadSec: sec,
+      durationSec: dur > 0 ? dur : s.playback.track?.durationSec ?? s.durationSec,
+    }));
+  };
+  audioEngine.onStatusChange = (status, error) => {
+    set({ audioStatus: status, audioError: error ?? null });
+  };
+
+  function alignAudioWithRoom(): void {
+    const state = get();
+    const track = state.playback.track;
+    if (!state.code || !track) {
+      audioEngine.reset();
+      return;
+    }
+
+    // Load track if changed
+    if (audioEngine.currentTrackId !== track.id) {
+      audioEngine.loadTrack(track, state.crossfadeSec);
+      set({ playheadSec: state.playback.positionMs / 1000, durationSec: track.durationSec ?? 0 });
+    }
+
+    // Preload next track for smooth crossfade
+    const nextIdx = state.queue.index + 1;
+    const nextTrack = nextIdx >= 0 && nextIdx < state.queue.items.length ? state.queue.items[nextIdx] : null;
+    audioEngine.preloadNext(nextTrack ?? null);
+
+    // Fetch lyrics when track changes
+    if (lastFetchedLyricsTrackId !== track.id) {
+      lastFetchedLyricsTrackId = track.id;
+      void state.fetchLyricsFor(track);
+    }
+
+    if (state.locallyPaused) {
+      audioEngine.pause();
+      return;
+    }
+
+    const syncedNow = clock.serverNowMs();
+    if (state.playback.isPlaying && syncedNow === null) {
+      // Wait for NTP clock sync before seeking/starting on a playing room
+      return;
+    }
+    const serverNow = syncedNow ?? Date.now();
+    const targetMs = effectivePositionAt(state.playback, serverNow);
+
+    if (!state.playback.isPlaying) {
+      if (anchorTimer) {
+        clearTimeout(anchorTimer);
+        anchorTimer = null;
+        pendingAnchorKey = null;
+      }
+      audioEngine.pause();
+      audioEngine.applyHybridSync(targetMs, false);
+      set({ playheadSec: targetMs / 1000 });
+      return;
+    }
+
+    if (state.autoplayBlocked) return;
+
+    const waitMs = msUntilAnchor(state.playback, serverNow);
+    if (waitMs > 20) {
+      const key = `${state.playback.seq}:${state.playback.anchorMs}`;
+      if (pendingAnchorKey === key && anchorTimer) return;
+      pendingAnchorKey = key;
+      audioEngine.seekToSec(targetMs / 1000);
+      if (state.telemetry.mode !== 'waiting') {
+        set({ telemetry: { driftMs: 0, rate: 1, mode: 'waiting' } });
+      }
+      if (anchorTimer) clearTimeout(anchorTimer);
+      anchorTimer = setTimeout(() => {
+        anchorTimer = null;
+        pendingAnchorKey = null;
+        const latest = get();
+        if (latest.playback.isPlaying && !latest.locallyPaused) {
+          void audioEngine.play().then((res) => {
+            if (res === 'blocked') set({ autoplayBlocked: true });
+          });
+        }
+      }, waitMs);
+      return;
+    }
+
+    if (audioEngine.isPaused) {
+      // Only seek before play if local position drifted meaningfully from target (prevents resetting resume to 0)
+      if (Math.abs(audioEngine.currentTimeSec * 1000 - targetMs) > 350) {
+        audioEngine.seekToSec(targetMs / 1000);
+      }
+      void audioEngine.play().then((res) => {
+        if (res === 'blocked') set({ autoplayBlocked: true });
+        else if (res === 'ok') set({ autoplayBlocked: false });
+      });
+    }
+
+    const telemetry = audioEngine.applyHybridSync(targetMs, true);
+    const prev = state.telemetry;
+    if (prev.driftMs !== telemetry.driftMs || prev.rate !== telemetry.rate || prev.mode !== telemetry.mode) {
+      set({ telemetry });
+    }
+  }
+
+  function handleServerFrame(frame: WsServerFrame): void {
+    const receivedAt = clock.nowMs();
+    switch (frame.type) {
+      case 'welcome': {
+        const r = frame.room;
+        set({
+          code: r.code,
+          roomName: r.name,
+          roomDescription: r.description,
+          isPublic: r.isPublic,
+          ownerUserId: r.ownerUserId,
+          ownerName: r.ownerName,
+          you: frame.you,
+          members: r.members,
+          maxMembers: r.maxMembers,
+          hostOnlyControl: r.hostOnlyControl,
+          autoplayEnabled: r.autoplayEnabled,
+          crossfadeSec: r.crossfadeSec,
+          playback: r.playback,
+          queue: r.queue,
+          ballot: r.ballot,
+          messages: r.messages,
+          doodles: r.doodles,
+          lyricPins: r.lyricPins,
+          uploads: r.uploads,
+          history: r.history,
+          activity: r.activity,
+          connection: 'live',
+          error: null,
+        });
+        alignAudioWithRoom();
+        return;
+      }
+      case 'pong': {
+        clock.record(frame.clientMs, frame.serverMs, receivedAt);
+        set({ clockSynced: clock.synced, roundTripMs: clock.roundTripMs });
+        return;
+      }
+      case 'state': {
+        const cur = get().playback;
+        if (frame.playback.seq < cur.seq) return;
+        set({ playback: frame.playback });
+        if (frame.playback.queueSeq !== get().queue.seq) {
+          sendFrame({ type: 'syncQueue' });
+        }
+        alignAudioWithRoom();
+        return;
+      }
+      case 'queue': {
+        if (frame.queue.seq < get().queue.seq) return;
+        set({ queue: frame.queue });
+        return;
+      }
+      case 'members': {
+        const myId = get().you?.memberId;
+        const me = myId ? frame.members.find((m) => m.memberId === myId) ?? get().you : get().you;
+        set({
+          members: frame.members,
+          you: me,
+          hostOnlyControl: frame.hostOnlyControl,
+          autoplayEnabled: frame.autoplayEnabled,
+          crossfadeSec: frame.crossfadeSec,
+          maxMembers: frame.maxMembers,
+        });
+        return;
+      }
+      case 'room.updated': {
+        set({
+          roomName: frame.name,
+          roomDescription: frame.description,
+          isPublic: frame.isPublic,
+          hostOnlyControl: frame.hostOnlyControl,
+          autoplayEnabled: frame.autoplayEnabled,
+          crossfadeSec: frame.crossfadeSec,
+          maxMembers: frame.maxMembers,
+        });
+        return;
+      }
+      case 'history.added': {
+        set((s) => ({ history: [frame.entry, ...s.history.filter((h) => h.id !== frame.entry.id)].slice(0, 150) }));
+        return;
+      }
+      case 'history.cleared': {
+        set({ history: [] });
+        return;
+      }
+      case 'ballot': {
+        set({ ballot: frame.ballot });
+        return;
+      }
+      case 'uploads': {
+        set({ uploads: frame.uploads });
+        return;
+      }
+      case 'chat.message': {
+        set((s) => {
+          const nextTyping = { ...s.typingNames };
+          delete nextTyping[frame.message.memberId];
+          return { messages: [...s.messages, frame.message].slice(-SYNC_CONSTANTS.MAX_CHAT_HISTORY), typingNames: nextTyping };
+        });
+        return;
+      }
+      case 'chat.typing': {
+        const existing = typingTimers.get(frame.memberId);
+        if (existing) clearTimeout(existing);
+        if (frame.isTyping) {
+          set((s) => ({ typingNames: { ...s.typingNames, [frame.memberId]: frame.displayName } }));
+          typingTimers.set(
+            frame.memberId,
+            setTimeout(() => {
+              set((s) => {
+                const next = { ...s.typingNames };
+                delete next[frame.memberId];
+                return { typingNames: next };
+              });
+            }, 3500),
+          );
+        } else {
+          set((s) => {
+            const next = { ...s.typingNames };
+            delete next[frame.memberId];
+            return { typingNames: next };
+          });
+        }
+        return;
+      }
+      case 'reaction': {
+        const r: LiveReaction = {
+          id: frame.id,
+          symbol: frame.symbol,
+          by: frame.by,
+          xPercent: 18 + Math.random() * 64,
+        };
+        set((s) => ({ reactions: [...s.reactions.slice(-12), r] }));
+        scheduleTransient(() => {
+          set((s) => ({ reactions: s.reactions.filter((item) => item.id !== r.id) }));
+        }, 2500);
+        return;
+      }
+      case 'doodle.patch': {
+        if (frame.op === 'stroke') {
+          if (frame.stroke.floating) {
+            set((s) => ({ floatingDoodles: [...s.floatingDoodles, frame.stroke].slice(-40) }));
+            scheduleTransient(() => {
+              set((s) => ({ floatingDoodles: s.floatingDoodles.filter((d) => d.id !== frame.stroke.id) }));
+            }, 7000);
+          } else {
+            set((s) => {
+              if (s.doodles.some((d) => d.id === frame.stroke.id)) return s;
+              return { doodles: [...s.doodles, frame.stroke].slice(-SYNC_CONSTANTS.MAX_DOODLE_STROKES) };
+            });
+          }
+        } else if (frame.op === 'undo') {
+          set((s) => ({ doodles: s.doodles.filter((d) => d.id !== frame.strokeId) }));
+        } else if (frame.op === 'clear') {
+          set({ doodles: [], floatingDoodles: [] });
+        }
+        return;
+      }
+      case 'lyric.pins': {
+        if (get().playback.track?.id === frame.trackId) {
+          set({ lyricPins: frame.pins });
+        }
+        return;
+      }
+      case 'activity': {
+        set((s) => ({ activity: [frame.entry, ...s.activity].slice(0, 60) }));
+        return;
+      }
+      case 'error': {
+        set({ error: frame.message });
+        return;
+      }
+      case 'bye': {
+        get().leaveRoom();
+        set({ error: frame.reason === 'kicked' ? 'The host removed you from the room.' : 'This room was closed.' });
+        return;
+      }
+    }
+  }
+
+  function connectSocket(code: string, token: string): void {
+    disconnectSocket();
+    const id = ++wsLoopId;
+    let backoff = 800;
+
+    const open = () => {
+      if (id !== wsLoopId) return;
+      set({ connection: 'connecting' });
+      const ws = new WebSocket(wsUrl(`/ws/rooms/${encodeURIComponent(code)}?token=${encodeURIComponent(token)}`));
+      socket = ws;
+
+      ws.onopen = () => {
+        if (id !== wsLoopId) return;
+        backoff = 800;
+        set({ connection: 'live', error: null });
+        // Rapid 6-sample NTP burst locks clock offset in <750ms
+        for (let i = 0; i < 6; i++) {
+          setTimeout(() => sendFrame({ type: 'ping', clientMs: clock.nowMs() }), i * 120);
+        }
+        pingInterval = setInterval(() => sendFrame({ type: 'ping', clientMs: clock.nowMs() }), 10_000);
+        syncInterval = setInterval(() => alignAudioWithRoom(), SYNC_CONSTANTS.SYNC_TICK_MS);
+      };
+
+      ws.onmessage = (event) => {
+        if (id !== wsLoopId) return;
+        try {
+          handleServerFrame(JSON.parse(String(event.data)) as WsServerFrame);
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+
+      ws.onclose = () => {
+        if (id !== wsLoopId || socket !== ws) return;
+        clearTimers();
+        socket = null;
+        clock.reset();
+        set({ connection: 'connecting', clockSynced: false });
+        reconnectTimer = setTimeout(open, backoff);
+        backoff = Math.min(backoff * 1.8, 12_000);
+      };
+    };
+
+    open();
+  }
+
+  function adoptJoin(data: JoinRoomResponse, displayName: string): string {
+    const saved: SavedSession = { code: data.code, token: data.token, displayName };
+    try {
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(saved));
+      localStorage.setItem(PROFILE_KEY, displayName);
+    } catch {
+      // Ignore storage errors
+    }
+    clock.reset();
+    lastFetchedLyricsTrackId = null;
+    set({
+      displayName,
+      code: data.code,
+      roomName: data.room.name,
+      roomDescription: data.room.description,
+      isPublic: data.room.isPublic,
+      ownerUserId: data.room.ownerUserId,
+      ownerName: data.room.ownerName,
+      token: data.token,
+      you: data.you,
+      members: data.room.members,
+      maxMembers: data.room.maxMembers,
+      hostOnlyControl: data.room.hostOnlyControl,
+      autoplayEnabled: data.room.autoplayEnabled,
+      crossfadeSec: data.room.crossfadeSec,
+      playback: data.room.playback,
+      queue: data.room.queue,
+      ballot: data.room.ballot,
+      messages: data.room.messages,
+      doodles: data.room.doodles,
+      lyricPins: data.room.lyricPins,
+      uploads: data.room.uploads,
+      history: data.room.history,
+      activity: data.room.activity,
+      error: null,
+      locallyPaused: false,
+      lyrics: null,
+    });
+    connectSocket(data.code, data.token);
+    return data.code;
+  }
+
+  return {
+    displayName: readInitialName(),
+    setDisplayName: (name) => {
+      try {
+        localStorage.setItem(PROFILE_KEY, name);
+      } catch {
+        // Ignore
+      }
+      set({ displayName: name });
+    },
+    toasts: [],
+    pushToast: (toast) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      set((s) => ({ toasts: [...s.toasts.slice(-3), { ...toast, id }] }));
+      scheduleTransient(() => {
+        set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+      }, 2800);
+    },
+    dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+    authUser: null,
+    authToken: readInitialAuthToken(),
+    initAuth: async () => {
+      const token = get().authToken;
+      if (!token) return;
+      try {
+        const res = await fetch(apiUrl('/api/auth/me'), { headers: { Authorization: `Bearer ${token}` } });
+        if (!res.ok) {
+          try {
+            localStorage.removeItem(AUTH_TOKEN_KEY);
+          } catch {
+            // Ignore
+          }
+          set({ authUser: null, authToken: null });
+          return;
+        }
+        const data = (await res.json()) as { user: AuthUser };
+        set({ authUser: data.user, displayName: get().displayName || data.user.displayName });
+        void get().fetchRooms();
+      } catch {
+        // Keep token for retry when server returns
+      }
+    },
+    register: async (opts) => {
+      const res = await fetch(apiUrl('/api/auth/register'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(opts),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? 'Could not create account');
+      }
+      const data = (await res.json()) as AuthResponse;
+      try {
+        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
+        localStorage.setItem(PROFILE_KEY, data.user.displayName);
+      } catch {
+        // Ignore
+      }
+      set({ authUser: data.user, authToken: data.token, displayName: data.user.displayName });
+      get().pushToast({ title: `Welcome, ${data.user.displayName}`, subtitle: 'Rooms you create are now saved', tone: 'brass' });
+      void get().fetchRooms();
+    },
+    login: async (opts) => {
+      const res = await fetch(apiUrl('/api/auth/login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(opts),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? 'Sign in failed');
+      }
+      const data = (await res.json()) as AuthResponse;
+      try {
+        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
+        localStorage.setItem(PROFILE_KEY, data.user.displayName);
+      } catch {
+        // Ignore
+      }
+      set({ authUser: data.user, authToken: data.token, displayName: data.user.displayName });
+      get().pushToast({ title: `Signed in as ${data.user.displayName}`, tone: 'brass' });
+      void get().fetchRooms();
+    },
+    logout: async () => {
+      const token = get().authToken;
+      if (token) {
+        void fetch(apiUrl('/api/auth/logout'), { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+      }
+      try {
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+      } catch {
+        // Ignore
+      }
+      set({ authUser: null, authToken: null, myRooms: [] });
+      void get().fetchRooms();
+    },
+
+    rooms: [],
+    myRooms: [],
+    lobbyLoading: false,
+    lobbyError: null,
+    fetchRooms: async () => {
+      set({ lobbyLoading: true, lobbyError: null });
+      try {
+        const token = get().authToken;
+        const res = await fetch(apiUrl('/api/rooms'), {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!res.ok) throw new Error('Unable to load listening rooms');
+        const data = (await res.json()) as { rooms: RoomSummary[]; myRooms?: RoomSummary[] };
+        set({ rooms: data.rooms, myRooms: data.myRooms ?? [], lobbyLoading: false });
+      } catch (err) {
+        set({ lobbyLoading: false, lobbyError: err instanceof Error ? err.message : 'Unable to reach server' });
+      }
+    },
+
+    code: null,
+    roomName: '',
+    roomDescription: '',
+    isPublic: true,
+    ownerUserId: null,
+    ownerName: null,
+    token: null,
+    you: null,
+    members: [],
+    maxMembers: 12,
+    hostOnlyControl: false,
+    autoplayEnabled: true,
+    crossfadeSec: 6,
+    playback: EMPTY_PLAYBACK,
+    queue: EMPTY_QUEUE,
+    ballot: EMPTY_BALLOT,
+    messages: [],
+    typingNames: {},
+    doodles: [],
+    floatingDoodles: [],
+    lyricPins: [],
+    uploads: [],
+    history: [],
+    activity: [],
+    reactions: [],
+
+    connection: 'offline',
+    clockSynced: false,
+    roundTripMs: 0,
+    telemetry: { driftMs: 0, rate: 1, mode: 'waiting' },
+    error: null,
+
+    audioStatus: 'idle',
+    audioError: null,
+    playheadSec: 0,
+    durationSec: 0,
+    volume: 0.85,
+    muted: false,
+    locallyPaused: false,
+    autoplayBlocked: false,
+    ambientMode: 'off',
+    ambientVolume: 0.28,
+
+    lyrics: null,
+    lyricsLoading: false,
+    lyricOffsetSec: 0,
+    setLyricOffsetSec: (sec) => set({ lyricOffsetSec: sec }),
+
+    createRoom: async (opts) => {
+      const token = get().authToken;
+      const res = await fetch(apiUrl('/api/rooms'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(opts),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? 'Could not create room');
+      }
+      const data = (await res.json()) as JoinRoomResponse;
+      return adoptJoin(data, opts.displayName);
+    },
+
+    updateRoom: async (code, patch) => {
+      const { authToken, token } = get();
+      let roomToken = token;
+      if (!roomToken) {
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as SavedSession | null;
+          if (saved?.code.toUpperCase() === code.toUpperCase()) roomToken = saved.token;
+        } catch {
+          // Ignore
+        }
+      }
+      const res = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}`), {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          ...(roomToken ? { 'X-Room-Token': roomToken } : {}),
+        },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? 'Could not update room');
+      }
+      get().pushToast({ title: 'Room updated', subtitle: patch.name, tone: 'brass' });
+      void get().fetchRooms();
+    },
+
+    deleteRoom: async (code) => {
+      const { authToken, token } = get();
+      let roomToken = token;
+      if (!roomToken) {
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as SavedSession | null;
+          if (saved?.code.toUpperCase() === code.toUpperCase()) roomToken = saved.token;
+        } catch {
+          // Ignore
+        }
+      }
+      const res = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}`), {
+        method: 'DELETE',
+        headers: {
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          ...(roomToken ? { 'X-Room-Token': roomToken } : {}),
+        },
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? 'Could not delete room');
+      }
+      if (get().code?.toUpperCase() === code.toUpperCase()) {
+        get().leaveRoom();
+      }
+      get().pushToast({ title: 'Room deleted', subtitle: code.toUpperCase(), tone: 'neutral' });
+      void get().fetchRooms();
+    },
+
+    clearHistory: async (code) => {
+      const { authToken, token } = get();
+      const res = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}/history`), {
+        method: 'DELETE',
+        headers: {
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          ...(token ? { 'X-Room-Token': token } : {}),
+        },
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? 'Could not clear history');
+      }
+      set({ history: [] });
+      get().pushToast({ title: 'History cleared', tone: 'neutral' });
+    },
+
+    joinRoom: async (code, displayName) => {
+      const res = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/join`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ displayName }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? 'Could not join room');
+      }
+      const data = (await res.json()) as JoinRoomResponse;
+      return adoptJoin(data, displayName);
+    },
+
+    tryResumeSession: (code) => {
+      try {
+        const raw = sessionStorage.getItem(SESSION_KEY);
+        if (!raw) return false;
+        const saved = JSON.parse(raw) as SavedSession;
+        if (saved.code.toUpperCase() !== code.toUpperCase() || !saved.token) return false;
+        // Verify session token is still valid server-side before opening WS reconnect loop
+        void fetch(apiUrl(`/api/rooms/${encodeURIComponent(saved.code)}/session`), {
+          headers: { Authorization: `Bearer ${saved.token}` },
+        })
+          .then((res) => {
+            if (!res.ok) {
+              try {
+                sessionStorage.removeItem(SESSION_KEY);
+              } catch {
+                // Ignore
+              }
+              return;
+            }
+            set({ code: saved.code, token: saved.token, displayName: saved.displayName, connection: 'connecting' });
+            connectSocket(saved.code, saved.token);
+          })
+          .catch(() => {
+            // Leave on join prompt if unreachable
+          });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    leaveRoom: () => {
+      disconnectSocket();
+      clearTransientTimers();
+      audioEngine.reset();
+      ambientBed.setMode('off');
+      try {
+        sessionStorage.removeItem(SESSION_KEY);
+      } catch {
+        // Ignore
+      }
+      lastFetchedLyricsTrackId = null;
+      set({
+        code: null,
+        roomName: '',
+        roomDescription: '',
+        isPublic: true,
+        ownerUserId: null,
+        ownerName: null,
+        maxMembers: 12,
+        autoplayEnabled: true,
+        token: null,
+        you: null,
+        members: [],
+        playback: EMPTY_PLAYBACK,
+        queue: EMPTY_QUEUE,
+        ballot: EMPTY_BALLOT,
+        messages: [],
+        typingNames: {},
+        doodles: [],
+        floatingDoodles: [],
+        lyricPins: [],
+        uploads: [],
+        history: [],
+        activity: [],
+        reactions: [],
+        connection: 'offline',
+        clockSynced: false,
+        lyrics: null,
+        locallyPaused: false,
+        autoplayBlocked: false,
+        ambientMode: 'off',
+      });
+    },
+
+    sendControl: (action) => sendFrame({ type: 'control', ...action }),
+
+    togglePlayLocalOrRoom: () => {
+      const s = get();
+      if (!s.playback.track) return;
+      const locked = s.hostOnlyControl && !s.you?.isHost;
+      if (locked) {
+        if (s.locallyPaused) {
+          set({ locallyPaused: false, autoplayBlocked: false });
+          alignAudioWithRoom();
+        } else {
+          set({ locallyPaused: true });
+          audioEngine.pause();
+        }
+        return;
+      }
+      set({ autoplayBlocked: false, locallyPaused: false });
+      if (s.playback.isPlaying) {
+        // Use live audio element currentTime (never stale React playheadSec); fall back to server position
+        const liveMs = audioEngine.currentTimeSec > 0.05
+          ? Math.round(audioEngine.currentTimeSec * 1000)
+          : Math.round(effectivePositionAt(s.playback, clock.serverNowMs() ?? Date.now()));
+        // Optimistic instant local pause (0ms perceived lag)
+        audioEngine.pause();
+        set({ playheadSec: liveMs / 1000, playback: { ...s.playback, isPlaying: false, positionMs: liveMs } });
+        sendFrame({ type: 'control', action: 'pause', positionMs: liveMs });
+      } else {
+        // Resume strictly from authoritative saved room positionMs (never reset to 0)
+        const resumeMs = Math.max(
+          Math.round(s.playback.positionMs),
+          audioEngine.currentTimeSec > 0.25 ? Math.round(audioEngine.currentTimeSec * 1000) : 0,
+        );
+        if (Math.abs(audioEngine.currentTimeSec * 1000 - resumeMs) > 250) {
+          audioEngine.seekToSec(resumeMs / 1000);
+        }
+        // Prime audio playback synchronously inside user click gesture (prevents autoplay block!)
+        void audioEngine.play().then((res) => {
+          if (res === 'blocked') set({ autoplayBlocked: true });
+        });
+        sendFrame({ type: 'control', action: 'play', positionMs: resumeMs });
+      }
+    },
+
+    unlockAudio: () => {
+      set({ autoplayBlocked: false });
+      alignAudioWithRoom();
+    },
+
+    setVolume: (vol, muted) => {
+      const nextMuted = muted ?? get().muted;
+      audioEngine.setVolume(vol, nextMuted);
+      set({ volume: vol, muted: nextMuted });
+    },
+
+    setAmbient: (mode, vol) => {
+      const nextVol = vol ?? get().ambientVolume;
+      ambientBed.setMode(mode, nextVol);
+      set({ ambientMode: mode, ambientVolume: nextVol });
+    },
+
+    nominateTrack: (track) => {
+      sendFrame({ type: 'vote.nominate', track });
+      get().pushToast({ title: 'Nominated for vote', subtitle: track.title, tone: 'brass' });
+    },
+    toggleVote: (candidateId) => sendFrame({ type: 'vote.toggle', candidateId }),
+    removeCandidate: (candidateId) => sendFrame({ type: 'vote.remove', candidateId }),
+    lockBallotNow: () => sendFrame({ type: 'vote.lockNow' }),
+    voteSkip: () => sendFrame({ type: 'vote.skip' }),
+    sendChat: (text, replyToId) => sendFrame({ type: 'chat.send', text, replyToId }),
+    sendTyping: (isTyping) => sendFrame({ type: 'chat.typing', isTyping }),
+    sendReaction: (symbol) => sendFrame({ type: 'reaction', symbol }),
+    sendDoodleStroke: (stroke) => sendFrame({ type: 'doodle.stroke', stroke }),
+    undoDoodle: () => sendFrame({ type: 'doodle.undo' }),
+    clearDoodle: () => sendFrame({ type: 'doodle.clear' }),
+    pinLyric: (lineTimeMs, text) => {
+      const track = get().playback.track;
+      if (!track) return;
+      sendFrame({ type: 'lyric.pin', trackId: track.id, lineTimeMs, text });
+    },
+
+    uploadAudio: async (file) => {
+      const { code, token } = get();
+      if (!code || !token) throw new Error('Join a room before uploading.');
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(code)}/uploads`), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? 'Upload failed');
+      }
+      const data = (await res.json()) as { track: UnifiedTrack };
+      return data.track;
+    },
+
+    searchTracks: async (query) => {
+      if (!query.trim()) return [];
+      const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(query.trim())}`));
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? 'Search failed');
+      }
+      const data = (await res.json()) as { tracks: UnifiedTrack[] };
+      return data.tracks;
+    },
+
+    fetchLyricsFor: async (track, preferredSource) => {
+      set({ lyricsLoading: true, lyricOffsetSec: 0 });
+      try {
+        const q = new URLSearchParams({
+          title: track.title,
+          artist: track.artist,
+          ...(track.durationSec ? { durationSec: String(Math.round(track.durationSec)) } : {}),
+          ...(preferredSource ? { source: preferredSource } : {}),
+        });
+        const res = await fetch(apiUrl(`/api/lyrics?${q.toString()}`));
+        if (!res.ok) throw new Error('Lyrics unavailable');
+        const payload = (await res.json()) as LyricsPayload;
+        if (get().playback.track?.id === track.id) {
+          set({ lyrics: payload, lyricsLoading: false });
+        }
+      } catch {
+        if (get().playback.track?.id === track.id) {
+          set({ lyrics: null, lyricsLoading: false });
+        }
+      }
+    },
+
+    clearError: () => set({ error: null }),
+  };
+});

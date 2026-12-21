@@ -1,0 +1,307 @@
+import {
+  SYNC_CONSTANTS,
+  equalPowerCrossfade,
+  type UnifiedTrack,
+} from '@afterhours/shared';
+import { apiUrl } from '../config';
+
+export function streamUrlForTrack(track: UnifiedTrack): string {
+  if (track.source === 'upload') {
+    return apiUrl(`/api/uploads/${encodeURIComponent(track.sourceTrackId)}/stream`);
+  }
+  return apiUrl(`/api/stream/${track.source}/${encodeURIComponent(track.sourceTrackId)}`);
+}
+
+export interface SyncTelemetry {
+  driftMs: number;
+  rate: number;
+  mode: 'locked' | 'soft' | 'seek' | 'waiting';
+}
+
+/**
+ * Dual-deck HTMLAudio engine with:
+ * - Equal-power crossfade (cos/sin, ported from BitChord)
+ * - Hybrid soft-sync (<300ms target): gentle 0.97x-1.03x playbackRate nudge for 60-500ms drift,
+ *   hard seek only above 500ms with cooldown.
+ */
+class DualDeckAudioEngine {
+  private decks: [HTMLAudioElement, HTMLAudioElement];
+  private activeIdx: 0 | 1 = 0;
+  private loadedTrackIds: [string | null, string | null] = [null, null];
+  private volume = 0.85;
+  private muted = false;
+  private lastHardSeekAtMs = 0;
+  private fadeTimer: ReturnType<typeof setInterval> | null = null;
+  private isCrossfading = false;
+  private fadeGains: { a: number; b: number } = { a: 1, b: 0 };
+  private outgoingIdx: 0 | 1 = 1;
+  private pendingSeekSec: [number | null, number | null] = [null, null];
+
+  onTimeUpdate?: (sec: number, durationSec: number) => void;
+  onStatusChange?: (status: 'idle' | 'loading' | 'playing' | 'paused' | 'error', error?: string) => void;
+
+  constructor() {
+    const a = new Audio();
+    const b = new Audio();
+    for (const el of [a, b]) {
+      el.preload = 'auto';
+      el.crossOrigin = 'anonymous';
+    }
+    this.decks = [a, b];
+    this.bindDeckEvents(0);
+    this.bindDeckEvents(1);
+    this.applyVolume();
+  }
+
+  private get front(): HTMLAudioElement {
+    return this.decks[this.activeIdx];
+  }
+
+  private get back(): HTMLAudioElement {
+    return this.decks[this.activeIdx === 0 ? 1 : 0];
+  }
+
+  private bindDeckEvents(idx: 0 | 1): void {
+    const el = this.decks[idx];
+    const applyPendingSeek = () => {
+      const target = this.pendingSeekSec[idx];
+      if (target !== null && el.readyState >= 1) {
+        this.pendingSeekSec[idx] = null;
+        try {
+          const max = Number.isFinite(el.duration) && el.duration > 0 ? Math.max(0, el.duration - 0.1) : target;
+          el.currentTime = Math.min(target, max);
+        } catch {
+          // Wait for next readiness event
+        }
+      }
+    };
+    el.addEventListener('loadedmetadata', applyPendingSeek);
+    el.addEventListener('canplay', applyPendingSeek);
+    el.addEventListener('timeupdate', () => {
+      if (idx !== this.activeIdx) return;
+      const dur = Number.isFinite(el.duration) ? el.duration : 0;
+      this.onTimeUpdate?.(el.currentTime, dur);
+    });
+    el.addEventListener('playing', () => {
+      if (idx === this.activeIdx) this.onStatusChange?.('playing');
+    });
+    el.addEventListener('pause', () => {
+      if (idx === this.activeIdx && !this.isCrossfading) this.onStatusChange?.('paused');
+    });
+    el.addEventListener('waiting', () => {
+      if (idx === this.activeIdx) this.onStatusChange?.('loading');
+    });
+    el.addEventListener('error', () => {
+      if (idx === this.activeIdx && this.loadedTrackIds[idx]) {
+        this.onStatusChange?.('error', 'Unable to stream this track right now.');
+      }
+    });
+  }
+
+  private effectiveVolume(): number {
+    return this.muted ? 0 : this.volume;
+  }
+
+  private applyVolume(): void {
+    const master = this.effectiveVolume();
+    if (this.isCrossfading) {
+      this.decks[this.outgoingIdx].volume = Math.max(0, Math.min(1, this.fadeGains.a * master));
+      this.decks[this.activeIdx].volume = Math.max(0, Math.min(1, this.fadeGains.b * master));
+      return;
+    }
+    this.front.volume = master;
+    this.back.volume = 0;
+  }
+
+  setVolume(vol: number, muted = this.muted): void {
+    this.volume = Math.min(1, Math.max(0, vol));
+    this.muted = muted;
+    this.applyVolume();
+  }
+
+  get currentTrackId(): string | null {
+    return this.loadedTrackIds[this.activeIdx];
+  }
+
+  get currentTimeSec(): number {
+    return this.front.currentTime || 0;
+  }
+
+  get durationSec(): number {
+    return Number.isFinite(this.front.duration) ? this.front.duration : 0;
+  }
+
+  get isPaused(): boolean {
+    return this.front.paused;
+  }
+
+  cancelCrossfade(): void {
+    if (this.fadeTimer) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    this.isCrossfading = false;
+    this.front.volume = this.effectiveVolume();
+    this.back.volume = 0;
+  }
+
+  preloadNext(track: UnifiedTrack | null): void {
+    const backIdx: 0 | 1 = this.activeIdx === 0 ? 1 : 0;
+    if (!track || this.loadedTrackIds[backIdx] === track.id) return;
+    const url = streamUrlForTrack(track);
+    this.loadedTrackIds[backIdx] = track.id;
+    this.back.src = url;
+    this.back.load();
+  }
+
+  loadTrack(track: UnifiedTrack, crossfadeSec = 0): void {
+    const url = streamUrlForTrack(track);
+    const backIdx: 0 | 1 = this.activeIdx === 0 ? 1 : 0;
+
+    // Equal-power crossfade if front is playing and crossfade enabled
+    if (crossfadeSec > 0 && !this.front.paused && this.loadedTrackIds[this.activeIdx] && this.loadedTrackIds[this.activeIdx] !== track.id) {
+      this.cancelCrossfade();
+      const outgoingIdx = this.activeIdx;
+      const outgoing = this.front;
+      const incoming = this.back;
+      if (this.loadedTrackIds[backIdx] !== track.id) {
+        incoming.src = url;
+        this.loadedTrackIds[backIdx] = track.id;
+      }
+      try {
+        incoming.currentTime = 0;
+      } catch {
+        // Not seekable yet
+      }
+      incoming.volume = 0;
+      this.outgoingIdx = outgoingIdx;
+      this.activeIdx = backIdx;
+      this.fadeGains = { a: 1, b: 0 };
+      this.isCrossfading = true;
+      const startedAt = performance.now();
+
+      void incoming.play().catch(() => {
+        this.cancelCrossfade();
+      });
+
+      this.fadeTimer = setInterval(() => {
+        const elapsedSec = (performance.now() - startedAt) / 1000;
+        const { u, gainA, gainB } = equalPowerCrossfade(elapsedSec, 0, crossfadeSec);
+        this.fadeGains = { a: gainA, b: gainB };
+        this.applyVolume();
+        if (u >= 1) {
+          outgoing.pause();
+          outgoing.volume = 0;
+          this.isCrossfading = false;
+          this.applyVolume();
+          if (this.fadeTimer) {
+            clearInterval(this.fadeTimer);
+            this.fadeTimer = null;
+          }
+        }
+      }, 40);
+      return;
+    }
+
+    this.cancelCrossfade();
+    if (this.loadedTrackIds[this.activeIdx] === track.id) return;
+    this.loadedTrackIds[this.activeIdx] = track.id;
+    this.pendingSeekSec[this.activeIdx] = null;
+    this.front.src = url;
+    this.front.playbackRate = 1;
+    this.front.load();
+    this.onStatusChange?.('loading');
+  }
+
+  async play(): Promise<'ok' | 'blocked' | 'error'> {
+    try {
+      await this.front.play();
+      return 'ok';
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError') {
+        this.onStatusChange?.('paused');
+        return 'blocked';
+      }
+      if (name === 'AbortError') {
+        return 'ok';
+      }
+      this.onStatusChange?.('error', err instanceof Error ? err.message : 'Unable to play this audio stream.');
+      return 'error';
+    }
+  }
+
+  pause(): void {
+    this.cancelCrossfade();
+    this.front.pause();
+    this.front.playbackRate = 1;
+  }
+
+  seekToSec(sec: number): void {
+    const safe = Math.max(0, sec);
+    if (this.front.readyState < 1) {
+      this.pendingSeekSec[this.activeIdx] = safe;
+      return;
+    }
+    this.pendingSeekSec[this.activeIdx] = null;
+    try {
+      const max = Number.isFinite(this.front.duration) && this.front.duration > 0 ? Math.max(0, this.front.duration - 0.1) : safe;
+      this.front.currentTime = Math.min(safe, max);
+    } catch {
+      this.pendingSeekSec[this.activeIdx] = safe;
+    }
+  }
+
+  /**
+   * Aligns active audio element with authoritative server playhead using hybrid soft-sync.
+   */
+  applyHybridSync(targetMs: number, isPlaying: boolean): SyncTelemetry {
+    if (!isPlaying) {
+      if (this.front.playbackRate !== 1) this.front.playbackRate = 1;
+      const diff = Math.abs(this.front.currentTime * 1000 - targetMs);
+      if (diff > 350 && this.front.readyState >= 1) {
+        this.seekToSec(targetMs / 1000);
+        return { driftMs: Math.round(diff), rate: 1, mode: 'seek' };
+      }
+      return { driftMs: 0, rate: 1, mode: 'locked' };
+    }
+
+    if (this.front.readyState < 2) {
+      return { driftMs: 0, rate: 1, mode: 'waiting' };
+    }
+
+    const localMs = this.front.currentTime * 1000;
+    const driftMs = localMs - targetMs;
+    const absDrift = Math.abs(driftMs);
+    const nowPerf = performance.now();
+
+    if (absDrift > SYNC_CONSTANTS.SOFT_SYNC_MAX_MS && nowPerf - this.lastHardSeekAtMs > SYNC_CONSTANTS.HARD_SYNC_COOLDOWN_MS) {
+      this.lastHardSeekAtMs = nowPerf;
+      this.front.playbackRate = 1;
+      this.seekToSec(targetMs / 1000);
+      return { driftMs: Math.round(driftMs), rate: 1, mode: 'seek' };
+    }
+
+    if (absDrift > SYNC_CONSTANTS.SOFT_SYNC_MIN_MS) {
+      const rate = driftMs > 0 ? SYNC_CONSTANTS.SOFT_SYNC_RATE_SLOW : SYNC_CONSTANTS.SOFT_SYNC_RATE_FAST;
+      if (this.front.playbackRate !== rate) this.front.playbackRate = rate;
+      return { driftMs: Math.round(driftMs), rate, mode: 'soft' };
+    }
+
+    if (this.front.playbackRate !== 1) this.front.playbackRate = 1;
+    return { driftMs: Math.round(driftMs), rate: 1, mode: 'locked' };
+  }
+
+  reset(): void {
+    this.cancelCrossfade();
+    for (let i = 0; i < 2; i++) {
+      const d = this.decks[i]!;
+      d.pause();
+      d.removeAttribute('src');
+      d.load();
+      this.loadedTrackIds[i] = null;
+    }
+  }
+}
+
+export const audioEngine = new DualDeckAudioEngine();

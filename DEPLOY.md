@@ -1,0 +1,37 @@
+# Deploying AFTERHOURS Live (Vercel + Render/Railway)
+
+Because **Vercel Serverless** does not keep persistent WebSockets (`ws`) or local disk files, the cleanest zero-compromise deployment splits:
+
+- **Frontend (`web/`)** → **Vercel** (global CDN, HTTPS, instant deploys)
+- **Realtime Backend (`server/` — WebSockets, InnerTube proxy, Lyrics proxy, SQLite + Uploads)** → **Render / Railway / Fly.io** (using the included `server/Dockerfile` and `render.yaml`)
+
+## Step 1 — Deploy Backend (`afterhours-server`)
+### Option A: Render (Blueprint)
+1. Push `afterhours/` to a GitHub repo.
+2. On [render.com](https://render.com), click **New → Blueprint** and select the repo (`render.yaml` is pre-configured with a persistent `/data` disk for SQLite + uploaded tracks).
+3. Copy your backend URL, e.g. `https://afterhours-server.onrender.com`.
+
+### Option B: Railway
+1. New Project → Deploy from GitHub repo → Root Directory: `/` → Dockerfile: `server/Dockerfile`.
+2. Mount a persistent volume at `/data`.
+3. Generate a public domain, e.g. `https://afterhours-server.up.railway.app`.
+
+## Step 2 — Deploy Frontend on Vercel
+1. On [vercel.com](https://vercel.com), click **Add New → Project** and select the repo.
+2. Set **Root Directory** to `web`.
+3. Add Environment Variables:
+   - `VITE_API_URL` = `https://your-backend-url` *(no trailing slash)*
+   - `VITE_WS_URL` = `wss://your-backend-url` *(no trailing slash)*
+4. Deploy! `web/vercel.json` handles SPA rewrites so `/room/AFT-884` works on refresh.
+
+## Step 3 — Lock Down CORS on Backend
+Set on your Render / Railway service:
+```env
+ALLOWED_ORIGINS=https://your-app.vercel.app
+```
+*(Redeploy backend once after setting `ALLOWED_ORIGINS`.)*
+
+## Optional: Add BitChord-Compatible Lossless Addons
+```env
+AFTERHOURS_ADDONS=[{"id":"lossless","name":"My Addon","baseUrl":"https://..."}]
+```
