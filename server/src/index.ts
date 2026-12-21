@@ -27,16 +27,23 @@ import {
 } from './security.js';
 
 const PORT = Number(process.env.PORT || 4000);
-const DATA_DIR = resolve(process.env.AFTERHOURS_DATA_DIR || './data');
+const DATA_DIR = resolve(
+  process.env.AFTERHOURS_DATA_DIR || (process.env.VERCEL ? '/tmp/afterhours-data' : './data'),
+);
 const DB_PATH = resolve(DATA_DIR, 'afterhours.sqlite');
 const UPLOAD_ROOT = resolve(DATA_DIR, 'storage');
 const MAX_UPLOADS_PER_ROOM = 40;
 const MAX_COVER_BYTES = 2 * 1024 * 1024;
 const MAX_ARTWORK_PROXY_BYTES = 5 * 1024 * 1024;
 
+const VERCEL_ORIGINS = [
+  process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
+  process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null,
+].filter((v): v is string => Boolean(v));
+
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
-  ? process.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
-  : ['http://localhost:5173', 'http://127.0.0.1:5173', `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`];
+  ? [...new Set([...process.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean), ...VERCEL_ORIGINS])]
+  : ['http://localhost:5173', 'http://127.0.0.1:5173', `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`, ...VERCEL_ORIGINS];
 
 const AUTH_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
 

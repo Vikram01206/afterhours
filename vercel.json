@@ -1,0 +1,38 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "server": {
+      "root": "server",
+      "framework": "fastify",
+      "installCommand": "cd .. && pnpm install --frozen-lockfile",
+      "buildCommand": "cd .. && pnpm --filter @afterhours/shared build && pnpm --filter @afterhours/server build"
+    },
+    "web": {
+      "root": "web",
+      "framework": "vite",
+      "installCommand": "cd .. && pnpm install --frozen-lockfile",
+      "buildCommand": "cd .. && pnpm --filter @afterhours/shared build && pnpm --filter @afterhours/web build",
+      "outputDirectory": "dist"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "server"
+      }
+    },
+    {
+      "source": "/ws/(.*)",
+      "destination": {
+        "service": "server"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "web"
+      }
+    }
+  ]
+}
