@@ -43,7 +43,9 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [roomName, setRoomName] = useState('');
   const [roomDesc, setRoomDesc] = useState('');
+  const [openAccess, setOpenAccess] = useState(true);
   const [roomPassword, setRoomPassword] = useState('');
+  const [maxMembers, setMaxMembers] = useState(25);
   const [isPublic, setIsPublic] = useState(true);
   const [hostOnly, setHostOnly] = useState(false);
   const [passwordTarget, setPasswordTarget] = useState<{ code: string; name?: string } | null>(null);
@@ -104,8 +106,8 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    if (roomPassword.trim().length < 4) {
-      setFormError('Set a room password (at least 4 characters).');
+    if (!openAccess && roomPassword.trim().length < 4) {
+      setFormError('Set a room password (at least 4 characters) or pick Open Room.');
       return;
     }
     setBusy(true);
@@ -114,9 +116,11 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
         name: roomName.trim() || 'Late Checkout',
         description: roomDesc.trim(),
         isPublic,
-        password: roomPassword.trim(),
+        openAccess,
+        ...(openAccess ? {} : { password: roomPassword.trim() }),
         displayName: effectiveName(),
         hostOnlyControl: hostOnly,
+        maxMembers,
       });
       setShowCreate(false);
       setRoomName('');
@@ -363,10 +367,12 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                                 name: room.name,
                                 description: room.description,
                                 isPublic: room.isPublic,
+                                hasPassword: room.hasPassword,
                                 hostOnlyControl: room.hostOnlyControl,
                                 doodleLocked: room.doodleLocked,
                                 autoplayEnabled: room.autoplayEnabled,
                                 crossfadeSec: room.crossfadeSec,
+                                maxMembers: room.maxMembers,
                               })
                             }
                             title="Edit room"
@@ -475,10 +481,12 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                                 name: featured.name,
                                 description: featured.description,
                                 isPublic: featured.isPublic,
+                                hasPassword: featured.hasPassword,
                                 hostOnlyControl: featured.hostOnlyControl,
                                 doodleLocked: featured.doodleLocked,
                                 autoplayEnabled: featured.autoplayEnabled,
                                 crossfadeSec: featured.crossfadeSec,
+                                maxMembers: featured.maxMembers,
                               });
                             }}
                             title="Edit room"
@@ -578,10 +586,12 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                                 name: room.name,
                                 description: room.description,
                                 isPublic: room.isPublic,
+                                hasPassword: room.hasPassword,
                                 hostOnlyControl: room.hostOnlyControl,
                                 doodleLocked: room.doodleLocked,
                                 autoplayEnabled: room.autoplayEnabled,
                                 crossfadeSec: room.crossfadeSec,
+                                maxMembers: room.maxMembers,
                               })
                             }
                             title="Edit room"
@@ -673,19 +683,65 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                   />
                 </label>
 
-                <label className="block space-y-1">
-                  <span className="text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">Room Password (Required)</span>
-                  <input
-                    type="password"
-                    required
-                    minLength={4}
-                    maxLength={64}
-                    value={roomPassword}
-                    onChange={(e) => setRoomPassword(e.target.value)}
-                    placeholder="4+ character room passcode"
-                    className="w-full rounded-xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.78)] px-3.5 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
-                  />
-                </label>
+                <div className="space-y-1.5">
+                  <span className="block text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">Room Access</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setOpenAccess(true)}
+                      className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                        openAccess
+                          ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
+                          : 'border-[var(--hairline)] bg-[rgba(239,231,226,0.02)] text-[var(--ink-secondary)]'
+                      }`}
+                    >
+                      <span className="block font-medium">Open Room</span>
+                      <span className="block text-[10px] opacity-80">Multi-user open join</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOpenAccess(false)}
+                      className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                        !openAccess
+                          ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
+                          : 'border-[var(--hairline)] bg-[rgba(239,231,226,0.02)] text-[var(--ink-secondary)]'
+                      }`}
+                    >
+                      <span className="block font-medium">Password Lock</span>
+                      <span className="block text-[10px] opacity-80">Require passcode</span>
+                    </button>
+                  </div>
+                  {!openAccess && (
+                    <input
+                      type="password"
+                      required
+                      minLength={4}
+                      maxLength={64}
+                      value={roomPassword}
+                      onChange={(e) => setRoomPassword(e.target.value)}
+                      placeholder="4+ character room passcode"
+                      className="mt-1.5 w-full rounded-xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.78)] px-3.5 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl border border-[var(--hairline)] bg-[rgba(239,231,226,0.02)] px-3 py-2">
+                  <span className="text-xs text-[var(--ink-primary)]">Max Listeners</span>
+                  <div className="flex items-center gap-1">
+                    {[12, 25, 50].map((cap) => (
+                      <button
+                        key={cap}
+                        type="button"
+                        onClick={() => setMaxMembers(cap)}
+                        className={`font-mono-num rounded-full px-2.5 py-0.5 text-[10px] transition ${
+                          maxMembers === cap ? 'bg-[var(--brass)] text-[#181411]' : 'text-[var(--ink-secondary)] hover:bg-white/5'
+                        }`}
+                      >
+                        {cap}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 {!authUser && (
                   <label className="block space-y-1">

@@ -85,6 +85,7 @@ export interface RoomStoreState {
   isPublic: boolean;
   ownerUserId: string | null;
   ownerName: string | null;
+  hasPassword: boolean;
   token: string | null;
   you: RoomMember | null;
   members: RoomMember[];
@@ -139,8 +140,8 @@ export interface RoomStoreState {
   suggestionsPage: number;
 
   // Actions
-  createRoom: (opts: { name?: string; description?: string; isPublic?: boolean; password: string; displayName: string; hostOnlyControl?: boolean }) => Promise<string>;
-  updateRoom: (code: string, patch: { name?: string; description?: string; isPublic?: boolean; password?: string; hostOnlyControl?: boolean; doodleLocked?: boolean; autoplayEnabled?: boolean; crossfadeSec?: number; maxMembers?: number }) => Promise<void>;
+  createRoom: (opts: { name?: string; description?: string; isPublic?: boolean; openAccess?: boolean; password?: string; displayName: string; hostOnlyControl?: boolean; maxMembers?: number }) => Promise<string>;
+  updateRoom: (code: string, patch: { name?: string; description?: string; isPublic?: boolean; password?: string; clearPassword?: boolean; hostOnlyControl?: boolean; doodleLocked?: boolean; autoplayEnabled?: boolean; crossfadeSec?: number; maxMembers?: number }) => Promise<void>;
   deleteRoom: (code: string) => Promise<void>;
   clearHistory: (code: string) => Promise<void>;
   joinRoom: (code: string, displayName: string, password?: string) => Promise<string>;
@@ -397,6 +398,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           isPublic: r.isPublic,
           ownerUserId: r.ownerUserId,
           ownerName: r.ownerName,
+          hasPassword: r.hasPassword,
           you: frame.you,
           members: r.members,
           maxMembers: r.maxMembers,
@@ -663,6 +665,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       isPublic: data.room.isPublic,
       ownerUserId: data.room.ownerUserId,
       ownerName: data.room.ownerName,
+      hasPassword: data.room.hasPassword,
       token: data.token,
       you: data.you,
       members: data.room.members,
@@ -813,6 +816,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     isPublic: true,
     ownerUserId: null,
     ownerName: null,
+    hasPassword: false,
     token: null,
     you: null,
     members: [],
@@ -902,10 +906,12 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           roomName: data.room.name,
           roomDescription: data.room.description,
           isPublic: data.room.isPublic,
+          hasPassword: data.room.hasPassword,
           hostOnlyControl: data.room.hostOnlyControl,
           doodleLocked: data.room.doodleLocked,
           autoplayEnabled: data.room.autoplayEnabled,
           crossfadeSec: data.room.crossfadeSec,
+          maxMembers: data.room.maxMembers,
         });
       }
       get().pushToast({ title: 'Room updated', subtitle: data?.room?.name ?? patch.name, tone: 'brass' });
@@ -1017,6 +1023,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         isPublic: true,
         ownerUserId: null,
         ownerName: null,
+        hasPassword: false,
         maxMembers: 12,
         doodleLocked: false,
         autoplayEnabled: false,

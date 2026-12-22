@@ -43,6 +43,8 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
   const roomName = useRoomStore((s) => s.roomName);
   const roomDescription = useRoomStore((s) => s.roomDescription);
   const isPublic = useRoomStore((s) => s.isPublic);
+  const hasPassword = useRoomStore((s) => s.hasPassword);
+  const maxMembers = useRoomStore((s) => s.maxMembers);
   const ownerUserId = useRoomStore((s) => s.ownerUserId);
   const authUserId = useRoomStore((s) => s.authUser?.id ?? null);
   const autoplayEnabled = useRoomStore((s) => s.autoplayEnabled);
@@ -1084,10 +1086,12 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
                 name: roomName,
                 description: roomDescription,
                 isPublic,
+                hasPassword,
                 hostOnlyControl,
                 doodleLocked,
                 autoplayEnabled,
                 crossfadeSec,
+                maxMembers,
               }
             : null
         }

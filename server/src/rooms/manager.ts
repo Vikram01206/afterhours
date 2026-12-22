@@ -374,6 +374,7 @@ export class RoomManager {
       description?: string;
       isPublic?: boolean;
       password?: string;
+      clearPassword?: boolean;
       hostOnlyControl?: boolean;
       doodleLocked?: boolean;
       autoplayEnabled?: boolean;
@@ -390,7 +391,9 @@ export class RoomManager {
     if (typeof patch.name === 'string' && patch.name.trim()) room.name = patch.name.trim().slice(0, 60);
     if (typeof patch.description === 'string') room.description = patch.description.trim().slice(0, 160);
     if (typeof patch.isPublic === 'boolean') room.isPublic = patch.isPublic;
-    if (typeof patch.password === 'string' && patch.password.trim().length >= 4) {
+    if (patch.clearPassword) {
+      room.passwordHash = null;
+    } else if (typeof patch.password === 'string' && patch.password.trim().length >= 4) {
       room.passwordHash = await hashPassword(patch.password.trim());
     }
     if (typeof patch.hostOnlyControl === 'boolean') room.hostOnlyControl = patch.hostOnlyControl;
@@ -400,7 +403,7 @@ export class RoomManager {
       room.crossfadeSec = patch.crossfadeSec;
     }
     if (typeof patch.maxMembers === 'number') {
-      room.maxMembers = Math.min(25, Math.max(2, Math.round(patch.maxMembers)));
+      room.maxMembers = Math.min(50, Math.max(2, Math.round(patch.maxMembers)));
     }
     room.lastActiveAtMs = Date.now();
     this.persistRoom(room);
@@ -440,7 +443,8 @@ export class RoomManager {
     name?: string;
     description?: string;
     isPublic?: boolean;
-    password: string;
+    openAccess?: boolean;
+    password?: string;
     ownerUserId?: string | null;
     ownerName?: string | null;
     displayName: string;
@@ -450,7 +454,8 @@ export class RoomManager {
     const now = Date.now();
     const code = this.generateCode();
     const roomName = (params.name?.trim() || 'Late Checkout').slice(0, 60);
-    const passwordHash = await hashPassword(params.password.trim());
+    const cleanPw = params.openAccess ? '' : (params.password?.trim() ?? '');
+    const passwordHash = cleanPw.length >= 4 ? await hashPassword(cleanPw) : null;
     const room: LiveRoom = {
       code,
       name: roomName,
@@ -461,7 +466,7 @@ export class RoomManager {
       ownerName: params.ownerName ?? null,
       createdAtMs: now,
       lastActiveAtMs: now,
-      maxMembers: Math.min(25, Math.max(2, params.maxMembers ?? 12)),
+      maxMembers: Math.min(50, Math.max(2, params.maxMembers ?? 12)),
       hostOnlyControl: Boolean(params.hostOnlyControl),
       doodleLocked: false,
       autoplayEnabled: false,

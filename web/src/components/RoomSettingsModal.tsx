@@ -8,10 +8,12 @@ export interface RoomSettingsTarget {
   name: string;
   description: string;
   isPublic: boolean;
+  hasPassword?: boolean;
   hostOnlyControl: boolean;
   doodleLocked?: boolean;
   autoplayEnabled?: boolean;
   crossfadeSec: number;
+  maxMembers?: number;
 }
 
 export function RoomSettingsModal({
@@ -29,11 +31,13 @@ export function RoomSettingsModal({
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [openAccess, setOpenAccess] = useState(false);
   const [password, setPassword] = useState('');
   const [isPublic, setIsPublic] = useState(true);
   const [hostOnlyControl, setHostOnlyControl] = useState(false);
   const [doodleLocked, setDoodleLocked] = useState(false);
   const [crossfadeSec, setCrossfadeSec] = useState(6);
+  const [maxMembers, setMaxMembers] = useState(12);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -50,11 +54,13 @@ export function RoomSettingsModal({
     syncedCodeRef.current = target.code;
     setName(target.name);
     setDescription(target.description);
+    setOpenAccess(target.hasPassword === false);
     setPassword('');
     setIsPublic(target.isPublic);
     setHostOnlyControl(target.hostOnlyControl);
     setDoodleLocked(Boolean(target.doodleLocked));
     setCrossfadeSec(target.crossfadeSec);
+    setMaxMembers(target.maxMembers ?? 12);
     setConfirmDelete(false);
     setConfirmClear(false);
     setError(null);
@@ -63,17 +69,22 @@ export function RoomSettingsModal({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!target) return;
+    if (!openAccess && target.hasPassword === false && password.trim().length < 4) {
+      setError('Enter a 4+ character password to lock this room.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await updateRoom(target.code, {
         name: name.trim() || target.name,
         description: description.trim(),
-        ...(password.trim() ? { password: password.trim() } : {}),
+        ...(openAccess ? { clearPassword: true } : password.trim() ? { password: password.trim() } : {}),
         isPublic,
         hostOnlyControl,
         doodleLocked,
         crossfadeSec,
+        maxMembers,
       });
       onClose();
     } catch (err) {
@@ -171,18 +182,64 @@ export function RoomSettingsModal({
                 />
               </label>
 
-              <label className="block space-y-1">
-                <span className="text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">New Room Password (Optional)</span>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  minLength={4}
-                  maxLength={64}
-                  placeholder="Leave blank to keep existing passcode"
-                  className="w-full rounded-xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.82)] px-3.5 py-2 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
-                />
-              </label>
+              <div className="space-y-1.5">
+                <span className="block text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">Entry Access</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOpenAccess(true)}
+                    className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                      openAccess
+                        ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
+                        : 'border-[var(--hairline)] bg-[rgba(239,231,226,0.02)] text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    <span className="block font-medium">Open Room</span>
+                    <span className="block text-[10px] opacity-80">Multi-user open join</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpenAccess(false)}
+                    className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                      !openAccess
+                        ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
+                        : 'border-[var(--hairline)] bg-[rgba(239,231,226,0.02)] text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    <span className="block font-medium">Password Lock</span>
+                    <span className="block text-[10px] opacity-80">Require passcode</span>
+                  </button>
+                </div>
+                {!openAccess && (
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    minLength={4}
+                    maxLength={64}
+                    placeholder={target.hasPassword ? 'Leave blank to keep existing passcode' : 'Set 4+ char room passcode'}
+                    className="mt-1.5 w-full rounded-xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.82)] px-3.5 py-2 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
+                  />
+                )}
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-[var(--hairline)] bg-[rgba(239,231,226,0.02)] px-3 py-2">
+                <span className="text-xs text-[var(--ink-primary)]">Max Listeners</span>
+                <div className="flex items-center gap-1">
+                  {[12, 25, 50].map((cap) => (
+                    <button
+                      key={cap}
+                      type="button"
+                      onClick={() => setMaxMembers(cap)}
+                      className={`font-mono-num rounded-full px-2.5 py-0.5 text-[10px] transition ${
+                        maxMembers === cap ? 'bg-[var(--brass)] text-[#181411]' : 'text-[var(--ink-secondary)] hover:bg-white/5'
+                      }`}
+                    >
+                      {cap}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--hairline)] bg-[rgba(239,231,226,0.02)] px-3 py-2.5">

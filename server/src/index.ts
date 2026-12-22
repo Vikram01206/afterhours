@@ -74,10 +74,11 @@ const createRoomSchema = z.object({
   name: z.string().trim().max(60).optional(),
   description: z.string().trim().max(160).optional(),
   isPublic: z.boolean().optional(),
-  password: z.string().trim().min(4).max(64),
+  openAccess: z.boolean().optional(),
+  password: z.string().trim().min(4).max(64).optional(),
   displayName: z.string().trim().min(1).max(32),
   hostOnlyControl: z.boolean().optional(),
-  maxMembers: z.number().int().min(2).max(25).optional(),
+  maxMembers: z.number().int().min(2).max(50).optional(),
 });
 
 const updateRoomSchema = z.object({
@@ -85,11 +86,12 @@ const updateRoomSchema = z.object({
   description: z.string().trim().max(160).optional(),
   isPublic: z.boolean().optional(),
   password: z.string().trim().min(4).max(64).optional(),
+  clearPassword: z.boolean().optional(),
   hostOnlyControl: z.boolean().optional(),
   doodleLocked: z.boolean().optional(),
   autoplayEnabled: z.boolean().optional(),
   crossfadeSec: z.union([z.literal(0), z.literal(3), z.literal(6), z.literal(9), z.literal(12)]).optional(),
-  maxMembers: z.number().int().min(2).max(25).optional(),
+  maxMembers: z.number().int().min(2).max(50).optional(),
 });
 
 const joinRoomSchema = z.object({
@@ -220,7 +222,13 @@ async function bootApp(): Promise<void> {
     if (!parsed.success) {
       return reply.code(400).send({
         error: 'invalid_input',
-        message: 'Enter a display name and a room password (at least 4 characters).',
+        message: 'Enter a display name and valid room details (password min 4 chars if enabled).',
+      });
+    }
+    if (!parsed.data.openAccess && !parsed.data.password) {
+      return reply.code(400).send({
+        error: 'invalid_input',
+        message: 'Enter a room password (4+ chars) or select Open Room.',
       });
     }
     const auth = getAuthUser(req.headers.authorization);
