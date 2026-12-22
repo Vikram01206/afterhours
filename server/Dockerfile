@@ -7,10 +7,10 @@ RUN npm install -g pnpm@12
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared ./packages/shared
 COPY server ./server
-COPY web/package.json ./web/package.json
+COPY web ./web
 
-RUN pnpm install --frozen-lockfile --filter @afterhours/server...
-RUN pnpm --filter @afterhours/shared build && pnpm --filter @afterhours/server build
+RUN pnpm install --frozen-lockfile
+RUN pnpm --filter @afterhours/shared build && pnpm --filter @afterhours/server build && pnpm --filter @afterhours/web build
 RUN mkdir -p /data && chown -R node:node /data /app
 
 ENV NODE_ENV=production

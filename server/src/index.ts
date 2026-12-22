@@ -37,14 +37,25 @@ const MAX_UPLOADS_PER_ROOM = 40;
 const MAX_COVER_BYTES = 2 * 1024 * 1024;
 const MAX_ARTWORK_PROXY_BYTES = 5 * 1024 * 1024;
 
-const VERCEL_ORIGINS = [
+const PLATFORM_ORIGINS = [
   process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
   process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null,
+  process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : null,
 ].filter((v): v is string => Boolean(v));
 
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
-  ? [...new Set([...process.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean), ...VERCEL_ORIGINS])]
-  : ['http://localhost:5173', 'http://127.0.0.1:5173', `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`, ...VERCEL_ORIGINS];
+  ? [...new Set([...process.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean), ...PLATFORM_ORIGINS])]
+  : ['http://localhost:5173', 'http://127.0.0.1:5173', `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`, ...PLATFORM_ORIGINS];
+
+const VERCEL_PREVIEW_RE = /^https:\/\/afterhours(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+
+function isOriginAllowed(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin) return true;
+  if (host && (origin === `https://${host}` || origin === `http://${host}`)) return true;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  if (VERCEL_PREVIEW_RE.test(origin)) return true;
+  return false;
+}
 
 const AUTH_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
 
@@ -106,7 +117,9 @@ async function bootApp(): Promise<void> {
 
   await app.register(cors, {
     origin: (origin, cb) => {
-      if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
+      if (!origin || ALLOWED_ORIGINS.includes(origin) || VERCEL_PREVIEW_RE.test(origin) || (process.env.RAILWAY_PUBLIC_DOMAIN && origin === `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`)) {
+        return cb(null, true);
+      }
       return cb(null, false);
     },
     methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -586,8 +599,10 @@ async function bootApp(): Promise<void> {
   });
 
   // ── Serve built frontend if present ─────────────────────────────────────
-  const webDist = resolve(process.cwd(), '../web/dist');
-  if (existsSync(webDist)) {
+  const webDist = [resolve(process.cwd(), 'web/dist'), resolve(process.cwd(), '../web/dist')].find((p) =>
+    existsSync(p),
+  );
+  if (webDist) {
     await app.register(fastifyStatic, { root: webDist, prefix: '/' });
     app.setNotFoundHandler(async (req, reply) => {
       if (req.url.startsWith('/api/') || req.url.startsWith('/ws/')) {
@@ -602,7 +617,7 @@ async function bootApp(): Promise<void> {
 
   app.server.on('upgrade', (request, socket, head) => {
     const origin = request.headers.origin;
-    if (origin && !ALLOWED_ORIGINS.includes(origin)) {
+    if (!isOriginAllowed(origin, request.headers.host)) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;

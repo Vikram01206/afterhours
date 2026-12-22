@@ -1,5 +1,11 @@
-const rawApi = (import.meta.env.VITE_API_URL as string | undefined)?.trim() ?? '';
-const rawWs = (import.meta.env.VITE_WS_URL as string | undefined)?.trim() ?? '';
+const DEFAULT_RAILWAY_BACKEND = 'https://afterhours-server-production-e726d99e.up.railway.app';
+const isVercelHost = typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+
+const rawApi =
+  (import.meta.env.VITE_API_URL as string | undefined)?.trim() || (isVercelHost ? DEFAULT_RAILWAY_BACKEND : '');
+const rawWs =
+  (import.meta.env.VITE_WS_URL as string | undefined)?.trim() ||
+  (isVercelHost ? DEFAULT_RAILWAY_BACKEND.replace(/^https:/, 'wss:') : '');
 
 export const API_BASE = rawApi ? rawApi.replace(/\/+$/, '') : '';
 
