@@ -19,5 +19,4 @@ ENV AFTERHOURS_DATA_DIR=/data
 EXPOSE 4000
 
 USER node
-VOLUME ["/data"]
 CMD ["node", "server/dist/index.js"]
