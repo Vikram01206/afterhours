@@ -81,7 +81,13 @@ const joinRoomSchema = z.object({
   displayName: z.string().trim().min(1).max(32),
 });
 
-async function main() {
+const app = Fastify({ logger: false, bodyLimit: 1024 * 1024, trustProxy: true });
+let initialized = false;
+
+async function initApp() {
+  if (initialized) return app;
+  initialized = true;
+
   const store = new SqliteRoomStore(DB_PATH);
   const storage = new LocalDiskStorage(UPLOAD_ROOT);
   const providers = new ProviderRegistry();
@@ -89,7 +95,6 @@ async function main() {
   const rooms = new RoomManager(store, storage, providers);
   const limiter = new RateLimiter();
 
-  const app = Fastify({ logger: false, bodyLimit: 1024 * 1024, trustProxy: true });
   await app.register(cors, {
     origin: (origin, cb) => {
       if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
@@ -624,14 +629,25 @@ async function main() {
     wss.close();
     await app.close();
   };
-  process.on('SIGINT', () => void close().then(() => process.exit(0)));
-  process.on('SIGTERM', () => void close().then(() => process.exit(0)));
 
-  await app.listen({ port: PORT, host: '0.0.0.0' });
-  console.log(`Afterhours server listening on http://localhost:${PORT}`);
+  if (!process.env.VERCEL) {
+    process.on('SIGINT', () => void close().then(() => process.exit(0)));
+    process.on('SIGTERM', () => void close().then(() => process.exit(0)));
+    await app.listen({ port: PORT, host: '0.0.0.0' });
+    console.log(`Afterhours server listening on http://localhost:${PORT}`);
+  } else {
+    await app.ready();
+  }
+  return app;
 }
 
-main().catch((err) => {
-  console.error('Failed to start Afterhours server:', err);
-  process.exit(1);
-});
+if (process.env.VERCEL) {
+  await initApp();
+} else {
+  initApp().catch((err) => {
+    console.error('Failed to start Afterhours server:', err);
+    process.exit(1);
+  });
+}
+
+export default app;
