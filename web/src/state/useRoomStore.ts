@@ -32,6 +32,7 @@ import { apiUrl, wsUrl } from '../config';
 
 const PROFILE_KEY = 'afterhours:displayName';
 const SESSION_KEY = 'afterhours:session';
+const HOST_TOKENS_KEY = 'afterhours:hostTokens';
 const AUTH_TOKEN_KEY = 'afterhours:authToken';
 
 interface SavedSession {
@@ -89,6 +90,7 @@ export interface RoomStoreState {
   members: RoomMember[];
   maxMembers: number;
   hostOnlyControl: boolean;
+  doodleLocked: boolean;
   autoplayEnabled: boolean;
   crossfadeSec: number;
   playback: RoomPlayback;
@@ -129,9 +131,14 @@ export interface RoomStoreState {
   lyricOffsetSec: number;
   setLyricOffsetSec: (sec: number) => void;
 
+  // Related Suggestions (user-triggered only — never auto-played)
+  suggestions: UnifiedTrack[];
+  suggestionsLoading: boolean;
+  suggestionsForTrackId: string | null;
+
   // Actions
   createRoom: (opts: { name?: string; description?: string; isPublic?: boolean; displayName: string; hostOnlyControl?: boolean }) => Promise<string>;
-  updateRoom: (code: string, patch: { name?: string; description?: string; isPublic?: boolean; hostOnlyControl?: boolean; autoplayEnabled?: boolean; crossfadeSec?: number; maxMembers?: number }) => Promise<void>;
+  updateRoom: (code: string, patch: { name?: string; description?: string; isPublic?: boolean; hostOnlyControl?: boolean; doodleLocked?: boolean; autoplayEnabled?: boolean; crossfadeSec?: number; maxMembers?: number }) => Promise<void>;
   deleteRoom: (code: string) => Promise<void>;
   clearHistory: (code: string) => Promise<void>;
   joinRoom: (code: string, displayName: string) => Promise<string>;
@@ -158,6 +165,7 @@ export interface RoomStoreState {
   pinLyric: (lineTimeMs: number, text: string) => void;
   uploadAudio: (file: File) => Promise<UnifiedTrack>;
   searchTracks: (query: string) => Promise<UnifiedTrack[]>;
+  fetchSuggestions: (track: UnifiedTrack) => Promise<void>;
   fetchLyricsFor: (track: UnifiedTrack, preferredSource?: string | null) => Promise<void>;
   clearError: () => void;
 }
@@ -170,6 +178,7 @@ let syncInterval: ReturnType<typeof setInterval> | null = null;
 let anchorTimer: ReturnType<typeof setTimeout> | null = null;
 let wsLoopId = 0;
 let lastFetchedLyricsTrackId: string | null = null;
+let lastFetchedSuggestionsTrackId: string | null = null;
 let pendingAnchorKey: string | null = null;
 const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const transientTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -222,9 +231,12 @@ async function fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs
 
 function resolveRoomToken(code: string, activeToken: string | null): string | null {
   if (activeToken) return activeToken;
+  const upper = code.toUpperCase();
   try {
     const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as SavedSession | null;
-    if (saved?.code.toUpperCase() === code.toUpperCase()) return saved.token;
+    if (saved?.code.toUpperCase() === upper) return saved.token;
+    const hostMap = JSON.parse(sessionStorage.getItem(HOST_TOKENS_KEY) ?? '{}') as Record<string, string>;
+    if (hostMap[upper]) return hostMap[upper]!;
   } catch {
     // Ignore storage read errors
   }
@@ -288,10 +300,14 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     const nextTrack = nextIdx >= 0 && nextIdx < state.queue.items.length ? state.queue.items[nextIdx] : null;
     audioEngine.preloadNext(nextTrack ?? null);
 
-    // Fetch lyrics when track changes
+    // Fetch lyrics & non-autoplaying suggestions when track changes
     if (lastFetchedLyricsTrackId !== track.id) {
       lastFetchedLyricsTrackId = track.id;
       void state.fetchLyricsFor(track);
+    }
+    if ((track.source === 'youtube' || track.source === 'addon') && lastFetchedSuggestionsTrackId !== track.id) {
+      lastFetchedSuggestionsTrackId = track.id;
+      void state.fetchSuggestions(track);
     }
 
     if (state.locallyPaused) {
@@ -378,6 +394,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           members: r.members,
           maxMembers: r.maxMembers,
           hostOnlyControl: r.hostOnlyControl,
+          doodleLocked: r.doodleLocked,
           autoplayEnabled: r.autoplayEnabled,
           crossfadeSec: r.crossfadeSec,
           playback: r.playback,
@@ -422,6 +439,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           members: frame.members,
           you: me,
           hostOnlyControl: frame.hostOnlyControl,
+          doodleLocked: frame.doodleLocked,
           autoplayEnabled: frame.autoplayEnabled,
           crossfadeSec: frame.crossfadeSec,
           maxMembers: frame.maxMembers,
@@ -434,6 +452,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           roomDescription: frame.description,
           isPublic: frame.isPublic,
           hostOnlyControl: frame.hostOnlyControl,
+          doodleLocked: frame.doodleLocked,
           autoplayEnabled: frame.autoplayEnabled,
           crossfadeSec: frame.crossfadeSec,
           maxMembers: frame.maxMembers,
@@ -593,12 +612,18 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     const saved: SavedSession = { code: data.code, token: data.token, displayName };
     try {
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(saved));
+      if (data.you.isHost) {
+        const hostMap = JSON.parse(sessionStorage.getItem(HOST_TOKENS_KEY) ?? '{}') as Record<string, string>;
+        hostMap[data.code.toUpperCase()] = data.token;
+        sessionStorage.setItem(HOST_TOKENS_KEY, JSON.stringify(hostMap));
+      }
       localStorage.setItem(PROFILE_KEY, displayName);
     } catch {
       // Ignore storage errors
     }
     clock.reset();
     lastFetchedLyricsTrackId = null;
+    lastFetchedSuggestionsTrackId = null;
     set({
       displayName,
       code: data.code,
@@ -612,6 +637,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       members: data.room.members,
       maxMembers: data.room.maxMembers,
       hostOnlyControl: data.room.hostOnlyControl,
+      doodleLocked: data.room.doodleLocked,
       autoplayEnabled: data.room.autoplayEnabled,
       crossfadeSec: data.room.crossfadeSec,
       playback: data.room.playback,
@@ -761,7 +787,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     members: [],
     maxMembers: 12,
     hostOnlyControl: false,
-    autoplayEnabled: true,
+    doodleLocked: false,
+    autoplayEnabled: false,
     crossfadeSec: 6,
     playback: EMPTY_PLAYBACK,
     queue: EMPTY_QUEUE,
@@ -798,6 +825,10 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     lyricOffsetSec: 0,
     setLyricOffsetSec: (sec) => set({ lyricOffsetSec: sec }),
 
+    suggestions: [],
+    suggestionsLoading: false,
+    suggestionsForTrackId: null,
+
     createRoom: async (opts) => {
       const token = get().authToken;
       const res = await fetchWithTimeout(apiUrl('/api/rooms'), {
@@ -832,7 +863,19 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
         throw new Error(body?.message ?? `Could not update room (HTTP ${res.status})`);
       }
-      get().pushToast({ title: 'Room updated', subtitle: patch.name, tone: 'brass' });
+      const data = (await res.json()) as { room: RoomSummary };
+      if (get().code?.toUpperCase() === code.toUpperCase() && data?.room) {
+        set({
+          roomName: data.room.name,
+          roomDescription: data.room.description,
+          isPublic: data.room.isPublic,
+          hostOnlyControl: data.room.hostOnlyControl,
+          doodleLocked: data.room.doodleLocked,
+          autoplayEnabled: data.room.autoplayEnabled,
+          crossfadeSec: data.room.crossfadeSec,
+        });
+      }
+      get().pushToast({ title: 'Room updated', subtitle: data?.room?.name ?? patch.name, tone: 'brass' });
       void get().fetchRooms();
     },
 
@@ -931,6 +974,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         // Ignore
       }
       lastFetchedLyricsTrackId = null;
+      lastFetchedSuggestionsTrackId = null;
       set({
         code: null,
         roomName: '',
@@ -939,7 +983,11 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         ownerUserId: null,
         ownerName: null,
         maxMembers: 12,
-        autoplayEnabled: true,
+        doodleLocked: false,
+        autoplayEnabled: false,
+        suggestions: [],
+        suggestionsLoading: false,
+        suggestionsForTrackId: null,
         token: null,
         you: null,
         members: [],
@@ -1071,6 +1119,23 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       }
       const data = (await res.json()) as { tracks: UnifiedTrack[] };
       return data.tracks;
+    },
+
+    fetchSuggestions: async (track) => {
+      if (track.source !== 'youtube' && track.source !== 'addon') return;
+      set({ suggestionsLoading: true, suggestionsForTrackId: track.id });
+      try {
+        const res = await fetch(apiUrl(`/api/related/${track.source}/${encodeURIComponent(track.sourceTrackId)}`));
+        if (!res.ok) throw new Error('Suggestions unavailable');
+        const data = (await res.json()) as { tracks: UnifiedTrack[] };
+        if (get().suggestionsForTrackId === track.id) {
+          set({ suggestions: data.tracks ?? [], suggestionsLoading: false });
+        }
+      } catch {
+        if (get().suggestionsForTrackId === track.id) {
+          set({ suggestionsLoading: false });
+        }
+      }
     },
 
     fetchLyricsFor: async (track, preferredSource) => {

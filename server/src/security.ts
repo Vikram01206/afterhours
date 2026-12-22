@@ -192,6 +192,7 @@ const controlActionSchema = z.discriminatedUnion('action', [
   z.object({ type: z.literal('control'), action: z.literal('queueRemove'), index: z.number().int().min(0).max(80) }),
   z.object({ type: z.literal('control'), action: z.literal('queueClear') }),
   z.object({ type: z.literal('control'), action: z.literal('setHostOnlyControl'), enabled: z.boolean() }),
+  z.object({ type: z.literal('control'), action: z.literal('setDoodleLock'), enabled: z.boolean() }),
   z.object({ type: z.literal('control'), action: z.literal('setAutoplay'), enabled: z.boolean() }),
   z.object({ type: z.literal('control'), action: z.literal('setCrossfade'), seconds: z.number().int().min(0).max(12) }),
   z.object({ type: z.literal('control'), action: z.literal('kick'), memberId: z.string().min(1).max(80) }),

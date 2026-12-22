@@ -22,6 +22,7 @@ export interface StoredRoom {
   ownerName: string | null;
   hostMemberId: string | null;
   hostOnlyControl: boolean;
+  doodleLocked: boolean;
   autoplayEnabled: boolean;
   crossfadeSec: number;
   maxMembers: number;
@@ -230,6 +231,7 @@ export class SqliteRoomStore implements RoomStore {
       ['is_public', 'ALTER TABLE rooms ADD COLUMN is_public INTEGER NOT NULL DEFAULT 1'],
       ['owner_user_id', 'ALTER TABLE rooms ADD COLUMN owner_user_id TEXT'],
       ['owner_name', 'ALTER TABLE rooms ADD COLUMN owner_name TEXT'],
+      ['doodle_locked', 'ALTER TABLE rooms ADD COLUMN doodle_locked INTEGER NOT NULL DEFAULT 0'],
     ];
     for (const [col, ddl] of migrations) {
       if (!existingCols.has(col)) this.db.exec(ddl);
@@ -241,9 +243,9 @@ export class SqliteRoomStore implements RoomStore {
       .prepare(
         `INSERT INTO rooms (
           code, name, description, is_public, owner_user_id, owner_name,
-          host_member_id, host_only_control, autoplay_enabled, crossfade_sec,
+          host_member_id, host_only_control, doodle_locked, autoplay_enabled, crossfade_sec,
           max_members, playback_json, queue_json, created_at_ms, last_active_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(code) DO UPDATE SET
           name = excluded.name,
           description = excluded.description,
@@ -252,6 +254,7 @@ export class SqliteRoomStore implements RoomStore {
           owner_name = excluded.owner_name,
           host_member_id = excluded.host_member_id,
           host_only_control = excluded.host_only_control,
+          doodle_locked = excluded.doodle_locked,
           autoplay_enabled = excluded.autoplay_enabled,
           crossfade_sec = excluded.crossfade_sec,
           max_members = excluded.max_members,
@@ -268,6 +271,7 @@ export class SqliteRoomStore implements RoomStore {
         room.ownerName,
         room.hostMemberId,
         room.hostOnlyControl ? 1 : 0,
+        room.doodleLocked ? 1 : 0,
         room.autoplayEnabled ? 1 : 0,
         room.crossfadeSec,
         room.maxMembers,
@@ -288,6 +292,7 @@ export class SqliteRoomStore implements RoomStore {
       ownerName: row.owner_name ? String(row.owner_name) : null,
       hostMemberId: row.host_member_id ? String(row.host_member_id) : null,
       hostOnlyControl: Number(row.host_only_control) === 1,
+      doodleLocked: Number(row.doodle_locked ?? 0) === 1,
       autoplayEnabled: Number(row.autoplay_enabled) === 1,
       crossfadeSec: Number(row.crossfade_sec),
       maxMembers: Number(row.max_members),

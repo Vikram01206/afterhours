@@ -52,6 +52,7 @@ interface LiveRoom {
   lastActiveAtMs: number;
   maxMembers: number;
   hostOnlyControl: boolean;
+  doodleLocked: boolean;
   autoplayEnabled: boolean;
   crossfadeSec: number;
   playback: RoomPlayback;
@@ -91,6 +92,7 @@ export class RoomManager {
         lastActiveAtMs: stored.lastActiveAtMs,
         maxMembers: stored.maxMembers,
         hostOnlyControl: stored.hostOnlyControl,
+        doodleLocked: stored.doodleLocked,
         autoplayEnabled: stored.autoplayEnabled,
         crossfadeSec: stored.crossfadeSec,
         playback: { ...EMPTY_PLAYBACK, ...stored.playback, isPlaying: false },
@@ -173,6 +175,7 @@ export class RoomManager {
       ownerName: room.ownerName,
       hostMemberId: this.hostMemberId(room),
       hostOnlyControl: room.hostOnlyControl,
+      doodleLocked: room.doodleLocked,
       autoplayEnabled: room.autoplayEnabled,
       crossfadeSec: room.crossfadeSec,
       maxMembers: room.maxMembers,
@@ -232,6 +235,7 @@ export class RoomManager {
       createdAtMs: room.createdAtMs,
       maxMembers: room.maxMembers,
       hostOnlyControl: room.hostOnlyControl,
+      doodleLocked: room.doodleLocked,
       autoplayEnabled: room.autoplayEnabled,
       crossfadeSec: room.crossfadeSec,
       members: [...room.members.values()].map((s) => s.member),
@@ -266,6 +270,7 @@ export class RoomManager {
       memberCount: this.connectedCount(room),
       maxMembers: room.maxMembers,
       hostOnlyControl: room.hostOnlyControl,
+      doodleLocked: room.doodleLocked,
       autoplayEnabled: room.autoplayEnabled,
       crossfadeSec: room.crossfadeSec,
       currentTrack: room.playback.track,
@@ -363,6 +368,7 @@ export class RoomManager {
       description?: string;
       isPublic?: boolean;
       hostOnlyControl?: boolean;
+      doodleLocked?: boolean;
       autoplayEnabled?: boolean;
       crossfadeSec?: number;
       maxMembers?: number;
@@ -378,6 +384,7 @@ export class RoomManager {
     if (typeof patch.description === 'string') room.description = patch.description.trim().slice(0, 160);
     if (typeof patch.isPublic === 'boolean') room.isPublic = patch.isPublic;
     if (typeof patch.hostOnlyControl === 'boolean') room.hostOnlyControl = patch.hostOnlyControl;
+    if (typeof patch.doodleLocked === 'boolean') room.doodleLocked = patch.doodleLocked;
     if (typeof patch.autoplayEnabled === 'boolean') room.autoplayEnabled = patch.autoplayEnabled;
     if (typeof patch.crossfadeSec === 'number' && [0, 3, 6, 9, 12].includes(patch.crossfadeSec)) {
       room.crossfadeSec = patch.crossfadeSec;
@@ -393,6 +400,7 @@ export class RoomManager {
       description: room.description,
       isPublic: room.isPublic,
       hostOnlyControl: room.hostOnlyControl,
+      doodleLocked: room.doodleLocked,
       autoplayEnabled: room.autoplayEnabled,
       crossfadeSec: room.crossfadeSec,
       maxMembers: room.maxMembers,
@@ -442,7 +450,8 @@ export class RoomManager {
       lastActiveAtMs: now,
       maxMembers: Math.min(25, Math.max(2, params.maxMembers ?? 12)),
       hostOnlyControl: Boolean(params.hostOnlyControl),
-      autoplayEnabled: true,
+      doodleLocked: false,
+      autoplayEnabled: false,
       crossfadeSec: 6,
       playback: { ...EMPTY_PLAYBACK },
       queue: { ...EMPTY_QUEUE },
@@ -592,6 +601,7 @@ export class RoomManager {
       type: 'members',
       members: [...room.members.values()].map((s) => s.member),
       hostOnlyControl: room.hostOnlyControl,
+      doodleLocked: room.doodleLocked,
       autoplayEnabled: room.autoplayEnabled,
       crossfadeSec: room.crossfadeSec,
       maxMembers: room.maxMembers,
@@ -716,42 +726,7 @@ export class RoomManager {
         return;
       }
 
-      // Try AutoPlay radio if enabled and current track is a YouTube track
-      if (room.autoplayEnabled && room.playback.track?.source === 'youtube') {
-        const related = await this.providers.getRelated('youtube', room.playback.track.sourceTrackId);
-        const seen = new Set(room.queue.items.map((t) => t.id));
-        const fresh = related.filter((t) => !seen.has(t.id)).slice(0, 5);
-        if (fresh.length) {
-          room.queue = {
-            seq: room.queue.seq + 1,
-            index: room.queue.items.length,
-            items: [...room.queue.items, ...fresh],
-          };
-          const nextTrack = fresh[0]!;
-          const tNow = Date.now();
-          room.playback = {
-            seq: room.playback.seq + 1,
-            track: nextTrack,
-            queueSeq: room.queue.seq,
-            queueIndex: room.queue.index,
-            isPlaying: true,
-            positionMs: 0,
-            anchorMs: tNow + SYNC_CONSTANTS.PLAY_LEAD_MS,
-            effectivePositionMs: 0,
-            updatedBy: 'AutoPlay',
-            updatedAtMs: tNow,
-          };
-          this.broadcast(room, { type: 'queue', queue: room.queue });
-          this.broadcastBallot(room);
-          this.sendState(room, tNow);
-          this.broadcastLyricPins(room, nextTrack.id);
-          this.schedulePlaybackTimers(room);
-          this.recordHistory(room, nextTrack, 'AutoPlay');
-          this.recordActivity(room, 'autoplay', 'AutoPlay', `queued "${nextTrack.title}"`);
-          this.persistRoom(room);
-          return;
-        }
-      }
+      // Auto-queue / auto-play disabled: let Queue & Suggestions stay user-controlled without unexpected YouTube playback.
 
       // Queue exhausted
       room.playback = {
@@ -938,6 +913,14 @@ export class RoomManager {
         return;
       }
       case 'doodle.stroke': {
+        if (room.doodleLocked) {
+          this.send(session.socket, {
+            type: 'error',
+            error: 'doodle_locked',
+            message: 'Doodle canvas is locked — host must unlock to draw or erase.',
+          });
+          return;
+        }
         if (now - session.lastDoodleAtMs < 40) return;
         session.lastDoodleAtMs = now;
         const s = frame.stroke;
@@ -969,6 +952,14 @@ export class RoomManager {
         return;
       }
       case 'doodle.undo': {
+        if (room.doodleLocked) {
+          this.send(session.socket, {
+            type: 'error',
+            error: 'doodle_locked',
+            message: 'Doodle canvas is locked — host must unlock before erasing.',
+          });
+          return;
+        }
         const list = this.store.listDoodles(room.code);
         const target = frame.strokeId
           ? list.find((d) => d.id === frame.strokeId && (d.memberId === session.member.memberId || session.member.isHost))
@@ -979,6 +970,14 @@ export class RoomManager {
         return;
       }
       case 'doodle.clear': {
+        if (room.doodleLocked) {
+          this.send(session.socket, {
+            type: 'error',
+            error: 'doodle_locked',
+            message: 'Doodle canvas is locked — host must unlock before clearing.',
+          });
+          return;
+        }
         if (!session.member.isHost && room.hostOnlyControl) {
           this.send(session.socket, { type: 'error', error: 'host_only', message: 'Only the host can clear the canvas.' });
           return;
@@ -1235,6 +1234,18 @@ export class RoomManager {
         room.hostOnlyControl = Boolean(frame.enabled);
         this.broadcastMembers(room);
         this.recordActivity(room, 'mode', by, room.hostOnlyControl ? 'enabled Host Mode' : 'enabled Shared Mode');
+        this.persistRoom(room);
+        return;
+      }
+      case 'setDoodleLock': {
+        room.doodleLocked = Boolean(frame.enabled);
+        this.broadcastMembers(room);
+        this.recordActivity(
+          room,
+          'doodle_lock',
+          by,
+          room.doodleLocked ? 'locked the doodle canvas' : 'unlocked the doodle canvas',
+        );
         this.persistRoom(room);
         return;
       }

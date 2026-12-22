@@ -84,6 +84,7 @@ const updateRoomSchema = z.object({
   description: z.string().trim().max(160).optional(),
   isPublic: z.boolean().optional(),
   hostOnlyControl: z.boolean().optional(),
+  doodleLocked: z.boolean().optional(),
   autoplayEnabled: z.boolean().optional(),
   crossfadeSec: z.union([z.literal(0), z.literal(3), z.literal(6), z.literal(9), z.literal(12)]).optional(),
   maxMembers: z.number().int().min(2).max(25).optional(),

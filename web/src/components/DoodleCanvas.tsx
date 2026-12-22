@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowCounterClockwise,
   DownloadSimple,
+  LockSimple,
+  LockSimpleOpen,
   Sparkle,
   Trash,
 } from '@phosphor-icons/react';
@@ -48,7 +50,9 @@ export function DoodleCanvas() {
   const sendDoodleStroke = useRoomStore((s) => s.sendDoodleStroke);
   const undoDoodle = useRoomStore((s) => s.undoDoodle);
   const clearDoodle = useRoomStore((s) => s.clearDoodle);
+  const sendControl = useRoomStore((s) => s.sendControl);
   const hostOnlyControl = useRoomStore((s) => s.hostOnlyControl);
+  const doodleLocked = useRoomStore((s) => s.doodleLocked);
   const isHost = useRoomStore((s) => s.you?.isHost ?? false);
   const roomCode = useRoomStore((s) => s.code);
 
@@ -127,12 +131,13 @@ export function DoodleCanvas() {
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (doodleLocked) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     drawingRef.current = [toNormalized(e)];
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawingRef.current) return;
+    if (doodleLocked || !drawingRef.current) return;
     const pt = toNormalized(e);
     const last = drawingRef.current[drawingRef.current.length - 1]!;
     if (Math.hypot(pt.x - last.x, pt.y - last.y) < 0.005) return;
@@ -192,29 +197,57 @@ export function DoodleCanvas() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
           <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">Shared Doodle Space</p>
-          <p className="text-xs text-[var(--ink-secondary)]">
-            {floatingMode ? 'Chalk strokes fade gently after 7s' : 'Sketch live — persisted for the room'}
+          <p className="truncate text-xs text-[var(--ink-secondary)]">
+            {doodleLocked
+              ? 'Locked — canvas protected from erasing'
+              : floatingMode
+                ? 'Chalk strokes fade gently after 7s'
+                : 'Sketch live — persisted for the room'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setFloatingMode((v) => !v)}
-          className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition ${
-            floatingMode
-              ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
-              : 'border-[var(--hairline)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-          }`}
-        >
-          <Sparkle size={12} weight="light" />
-          <span>{floatingMode ? 'Chalk On' : 'Chalk'}</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {isHost ? (
+            <button
+              type="button"
+              onClick={() => sendControl({ action: 'setDoodleLock', enabled: !doodleLocked })}
+              title={doodleLocked ? 'Unlock doodle canvas' : 'Lock doodle canvas so nothing can be erased'}
+              className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition ${
+                doodleLocked
+                  ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
+                  : 'border-[var(--hairline)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              {doodleLocked ? <LockSimple size={12} weight="fill" /> : <LockSimpleOpen size={12} weight="light" />}
+              <span>{doodleLocked ? 'Locked' : 'Lock'}</span>
+            </button>
+          ) : doodleLocked ? (
+            <span className="flex items-center gap-1 rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] px-2.5 py-1 text-[11px] text-[var(--brass)]">
+              <LockSimple size={12} weight="fill" />
+              Locked
+            </span>
+          ) : null}
+
+          <button
+            type="button"
+            disabled={doodleLocked}
+            onClick={() => setFloatingMode((v) => !v)}
+            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition disabled:opacity-40 ${
+              floatingMode
+                ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
+                : 'border-[var(--hairline)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            <Sparkle size={12} weight="light" />
+            <span>{floatingMode ? 'Chalk On' : 'Chalk'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Tactile obsidian sketchbook surface */}
-      <div className="relative min-h-[260px] flex-1 overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.72)] shadow-[inset_0_2px_18px_rgba(0,0,0,0.45)]">
+      <div className="relative min-h-[240px] flex-1 overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.72)] shadow-[inset_0_2px_18px_rgba(0,0,0,0.45)]">
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.06]"
           style={{
@@ -228,11 +261,17 @@ export function DoodleCanvas() {
           onPointerMove={onPointerMove}
           onPointerUp={finishStroke}
           onPointerCancel={finishStroke}
-          className="relative z-10 h-full w-full cursor-crosshair touch-none"
+          className={`relative z-10 h-full w-full ${doodleLocked ? 'cursor-not-allowed touch-auto' : 'cursor-crosshair touch-none'}`}
         />
+        {doodleLocked && (
+          <div className="pointer-events-none absolute right-2.5 top-2.5 z-20 flex items-center gap-1 rounded-full border border-[var(--brass-border)] bg-[rgba(20,16,13,0.85)] px-2.5 py-1 text-[10px] text-[var(--brass)] backdrop-blur-md">
+            <LockSimple size={10} weight="fill" />
+            <span>Canvas locked</span>
+          </div>
+        )}
         {doodles.length === 0 && floatingDoodles.length === 0 && (
           <p className="pointer-events-none absolute inset-0 flex items-center justify-center font-serif-display text-lg text-[var(--ink-muted)]/60">
-            Draw something together...
+            {doodleLocked ? 'Canvas is locked' : 'Draw something together...'}
           </p>
         )}
       </div>
@@ -268,9 +307,10 @@ export function DoodleCanvas() {
         <div className="flex items-center gap-1">
           <button
             type="button"
+            disabled={doodleLocked}
             onClick={undoDoodle}
-            title="Undo your last stroke"
-            className="rounded-full border border-[var(--hairline)] p-1.5 text-[var(--ink-secondary)] transition hover:border-[var(--brass-border)] hover:text-[var(--ink-primary)]"
+            title={doodleLocked ? 'Unlock canvas before undoing' : 'Undo your last stroke'}
+            className="rounded-full border border-[var(--hairline)] p-1.5 text-[var(--ink-secondary)] transition hover:border-[var(--brass-border)] hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-35"
           >
             <ArrowCounterClockwise size={14} weight="light" />
           </button>
@@ -285,9 +325,10 @@ export function DoodleCanvas() {
           {(!hostOnlyControl || isHost) && (
             <button
               type="button"
+              disabled={doodleLocked}
               onClick={clearDoodle}
-              title="Clear canvas"
-              className="rounded-full border border-[var(--hairline)] p-1.5 text-[var(--ink-secondary)] transition hover:border-red-400/40 hover:text-red-300"
+              title={doodleLocked ? 'Unlock canvas before erasing' : 'Clear canvas'}
+              className="rounded-full border border-[var(--hairline)] p-1.5 text-[var(--ink-secondary)] transition hover:border-red-400/40 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-35"
             >
               <Trash size={14} weight="light" />
             </button>

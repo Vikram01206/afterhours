@@ -22,6 +22,8 @@ export function QueuePanel() {
   const queue = useRoomStore((s) => s.queue);
   const uploads = useRoomStore((s) => s.uploads);
   const playbackTrack = useRoomStore((s) => s.playback.track);
+  const suggestions = useRoomStore((s) => s.suggestions);
+  const suggestionsLoading = useRoomStore((s) => s.suggestionsLoading);
   const hostOnlyControl = useRoomStore((s) => s.hostOnlyControl);
   const isHost = useRoomStore((s) => s.you?.isHost ?? false);
   const sendControl = useRoomStore((s) => s.sendControl);
@@ -99,6 +101,11 @@ export function QueuePanel() {
   };
 
   const upcoming = queue.items.map((track, idx) => ({ track, idx })).slice(Math.max(0, queue.index + 1));
+  const queuedIds = new Set([
+    ...(playbackTrack ? [playbackTrack.id] : []),
+    ...upcoming.map((u) => u.track.id),
+  ]);
+  const filteredSuggestions = suggestions.filter((t) => !queuedIds.has(t.id)).slice(0, 6);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -353,6 +360,88 @@ export function QueuePanel() {
             </div>
           )}
         </section>
+
+        {/* Non-Autoplaying Suggestions (user picks if & when to queue or play) */}
+        {(suggestionsLoading || filteredSuggestions.length > 0) && (
+          <section className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <p className="text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">
+                Suggested Next
+              </p>
+              <span className="text-[10px] text-[var(--ink-muted)]">Tap + to queue</span>
+            </div>
+            {suggestionsLoading && filteredSuggestions.length === 0 ? (
+              <p className="rounded-xl border border-[var(--hairline)] px-3 py-2.5 text-center text-[11px] text-[var(--ink-muted)]">
+                Finding related tracks...
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--hairline)]">
+                {filteredSuggestions.map((t) => {
+                  const isAdded = Boolean(addedIds[t.id]);
+                  const isNominated = Boolean(nominatedIds[t.id]);
+                  return (
+                    <div key={t.id} className="group flex items-center gap-2.5 py-1.5">
+                      <div className="h-8 w-8 shrink-0 overflow-hidden rounded-lg bg-[#241e1a]">
+                        {t.artworkUrl && (
+                          <img src={resolveArtworkUrl(t.artworkUrl) ?? ''} alt="" className="h-full w-full object-cover" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs text-[var(--ink-primary)]">{t.title}</p>
+                        <p className="truncate text-[10px] text-[var(--ink-muted)]">
+                          {t.artist}
+                          {t.durationSec ? ` · ${formatTime(t.durationSec)}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {!locked && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sendControl({ action: 'setTrack', track: t, isPlaying: true });
+                              pushToast({ title: 'Now spinning', subtitle: t.title, tone: 'brass' });
+                            }}
+                            title="Play now"
+                            aria-label={`Play ${t.title}`}
+                            className="rounded-full p-1 text-[var(--ink-secondary)] hover:bg-[var(--brass-soft)] hover:text-[var(--brass)]"
+                          >
+                            <Play size={11} weight="fill" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleQueueAdd(t)}
+                          title={isAdded ? 'Added to queue' : 'Add to queue'}
+                          aria-label={`Add ${t.title} to queue`}
+                          className={`rounded-full border px-2 py-0.5 text-[10px] transition ${
+                            isAdded
+                              ? 'border-[var(--brass)] bg-[var(--brass)] text-[#181411]'
+                              : 'border-[var(--hairline)] text-[var(--ink-secondary)] hover:border-[var(--brass-border)] hover:text-[var(--brass)]'
+                          }`}
+                        >
+                          {isAdded ? 'Added' : '+ Queue'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleNominate(t)}
+                          title="Nominate to Ballot"
+                          aria-label={`Nominate ${t.title}`}
+                          className={`rounded-full p-1 transition ${
+                            isNominated
+                              ? 'bg-[var(--brass-soft)] text-[var(--brass)]'
+                              : 'text-[var(--ink-muted)] hover:text-[var(--brass)]'
+                          }`}
+                        >
+                          {isNominated ? <Check size={12} weight="bold" /> : <ListChecks size={12} weight="light" />}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Room Uploads Library */}
         {uploads.length > 0 && (

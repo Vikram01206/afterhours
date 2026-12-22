@@ -137,6 +137,7 @@ export interface RoomSummary {
   memberCount: number;
   maxMembers: number;
   hostOnlyControl: boolean;
+  doodleLocked: boolean;
   autoplayEnabled: boolean;
   crossfadeSec: number;
   currentTrack: UnifiedTrack | null;
@@ -156,6 +157,7 @@ export interface RoomSnapshot {
   createdAtMs: number;
   maxMembers: number;
   hostOnlyControl: boolean;
+  doodleLocked: boolean;
   autoplayEnabled: boolean;
   crossfadeSec: number;
   members: RoomMember[];
@@ -202,6 +204,7 @@ export type ControlAction =
   | { action: 'queueRemove'; index: number }
   | { action: 'queueClear' }
   | { action: 'setHostOnlyControl'; enabled: boolean }
+  | { action: 'setDoodleLock'; enabled: boolean }
   | { action: 'setAutoplay'; enabled: boolean }
   | { action: 'setCrossfade'; seconds: number }
   | { action: 'kick'; memberId: string };
@@ -229,8 +232,8 @@ export type WsServerFrame =
   | { type: 'pong'; clientMs: number; serverMs: number }
   | { type: 'state'; playback: RoomPlayback; serverMs: number }
   | { type: 'queue'; queue: RoomQueue }
-  | { type: 'members'; members: RoomMember[]; hostOnlyControl: boolean; autoplayEnabled: boolean; crossfadeSec: number; maxMembers: number }
-  | { type: 'room.updated'; name: string; description: string; isPublic: boolean; hostOnlyControl: boolean; autoplayEnabled: boolean; crossfadeSec: number; maxMembers: number }
+  | { type: 'members'; members: RoomMember[]; hostOnlyControl: boolean; doodleLocked: boolean; autoplayEnabled: boolean; crossfadeSec: number; maxMembers: number }
+  | { type: 'room.updated'; name: string; description: string; isPublic: boolean; hostOnlyControl: boolean; doodleLocked: boolean; autoplayEnabled: boolean; crossfadeSec: number; maxMembers: number }
   | { type: 'history.added'; entry: RoomHistoryEntry }
   | { type: 'history.cleared' }
   | { type: 'ballot'; ballot: BallotState }

@@ -50,6 +50,7 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
   const you = useRoomStore((s) => s.you);
   const members = useRoomStore((s) => s.members);
   const hostOnlyControl = useRoomStore((s) => s.hostOnlyControl);
+  const doodleLocked = useRoomStore((s) => s.doodleLocked);
   const crossfadeSec = useRoomStore((s) => s.crossfadeSec);
   const playback = useRoomStore((s) => s.playback);
   const upcomingCount = useRoomStore((s) => Math.max(0, s.queue.items.length - Math.max(0, s.queue.index + 1)));
@@ -1034,6 +1035,7 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
                 description: roomDescription,
                 isPublic,
                 hostOnlyControl,
+                doodleLocked,
                 autoplayEnabled,
                 crossfadeSec,
               }

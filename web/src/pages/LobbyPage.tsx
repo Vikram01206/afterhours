@@ -331,6 +331,7 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                                 description: room.description,
                                 isPublic: room.isPublic,
                                 hostOnlyControl: room.hostOnlyControl,
+                                doodleLocked: room.doodleLocked,
                                 autoplayEnabled: room.autoplayEnabled,
                                 crossfadeSec: room.crossfadeSec,
                               })
@@ -441,6 +442,7 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                                 description: featured.description,
                                 isPublic: featured.isPublic,
                                 hostOnlyControl: featured.hostOnlyControl,
+                                doodleLocked: featured.doodleLocked,
                                 autoplayEnabled: featured.autoplayEnabled,
                                 crossfadeSec: featured.crossfadeSec,
                               });
@@ -540,6 +542,7 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                                 description: room.description,
                                 isPublic: room.isPublic,
                                 hostOnlyControl: room.hostOnlyControl,
+                                doodleLocked: room.doodleLocked,
                                 autoplayEnabled: room.autoplayEnabled,
                                 crossfadeSec: room.crossfadeSec,
                               })

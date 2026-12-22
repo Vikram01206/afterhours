@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { SpinnerGap, Trash, X } from '@phosphor-icons/react';
 import { useRoomStore } from '../state/useRoomStore';
@@ -9,7 +9,8 @@ export interface RoomSettingsTarget {
   description: string;
   isPublic: boolean;
   hostOnlyControl: boolean;
-  autoplayEnabled: boolean;
+  doodleLocked?: boolean;
+  autoplayEnabled?: boolean;
   crossfadeSec: number;
 }
 
@@ -30,20 +31,27 @@ export function RoomSettingsModal({
   const [description, setDescription] = useState('');
   const [isPublic, setIsPublic] = useState(true);
   const [hostOnlyControl, setHostOnlyControl] = useState(false);
-  const [autoplayEnabled, setAutoplayEnabled] = useState(true);
+  const [doodleLocked, setDoodleLocked] = useState(false);
   const [crossfadeSec, setCrossfadeSec] = useState(6);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const syncedCodeRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!target) return;
+    if (!target) {
+      syncedCodeRef.current = null;
+      return;
+    }
+    // Only seed form inputs when opening or switching rooms — never on parent playhead ticks!
+    if (syncedCodeRef.current === target.code) return;
+    syncedCodeRef.current = target.code;
     setName(target.name);
     setDescription(target.description);
     setIsPublic(target.isPublic);
     setHostOnlyControl(target.hostOnlyControl);
-    setAutoplayEnabled(target.autoplayEnabled);
+    setDoodleLocked(Boolean(target.doodleLocked));
     setCrossfadeSec(target.crossfadeSec);
     setConfirmDelete(false);
     setConfirmClear(false);
@@ -61,7 +69,7 @@ export function RoomSettingsModal({
         description: description.trim(),
         isPublic,
         hostOnlyControl,
-        autoplayEnabled,
+        doodleLocked,
         crossfadeSec,
       });
       onClose();
@@ -171,10 +179,13 @@ export function RoomSettingsModal({
                 </label>
               </div>
 
-              <div className="flex items-center justify-between rounded-xl border border-[var(--hairline)] bg-[rgba(239,231,226,0.02)] px-3 py-2.5">
-                <span className="text-xs text-[var(--ink-primary)]">AutoPlay Radio</span>
-                <input type="checkbox" checked={autoplayEnabled} onChange={(e) => setAutoplayEnabled(e.target.checked)} className="accent-[#d4b475]" />
-              </div>
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--hairline)] bg-[rgba(239,231,226,0.02)] px-3 py-2.5">
+                <div>
+                  <span className="block text-xs text-[var(--ink-primary)]">Lock Shared Doodle</span>
+                  <span className="block text-[10px] text-[var(--ink-muted)]">Prevent anyone from erasing or clearing canvas</span>
+                </div>
+                <input type="checkbox" checked={doodleLocked} onChange={(e) => setDoodleLocked(e.target.checked)} className="accent-[#d4b475]" />
+              </label>
 
               <div className="flex items-center justify-between rounded-xl border border-[var(--hairline)] bg-[rgba(239,231,226,0.02)] px-3 py-2.5">
                 <span className="text-xs text-[var(--ink-primary)]">Crossfade</span>
