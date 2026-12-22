@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   Copy,
   LockSimple,
   LockSimpleOpen,
+  MusicNotesSimple,
   Pause,
   PencilLine,
   Play,
@@ -86,14 +87,45 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
   const clearError = useRoomStore((s) => s.clearError);
 
   const [tab, setTab] = useState<SideTab>('queue');
+  const [mobilePage, setMobilePage] = useState<0 | 1 | 2>(0);
+  const mobileTrackRef = useRef<HTMLElement | null>(null);
+  const programmaticScrollRef = useRef<number | null>(null);
+  const programmaticTimerRef = useRef<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [showReactions, setShowReactions] = useState(false);
+  const [showMobileAudio, setShowMobileAudio] = useState(false);
   const [showAmbient, setShowAmbient] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [joinPromptName, setJoinPromptName] = useState(displayName || '');
   const [joinBusy, setJoinBusy] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
+
+  const goToMobilePage = (index: 0 | 1 | 2) => {
+    setMobilePage(index);
+    const el = mobileTrackRef.current;
+    if (!el || el.clientWidth <= 0) return;
+    programmaticScrollRef.current = index;
+    if (programmaticTimerRef.current) window.clearTimeout(programmaticTimerRef.current);
+    programmaticTimerRef.current = window.setTimeout(() => {
+      programmaticScrollRef.current = null;
+    }, 450);
+    el.scrollTo({ left: index * el.clientWidth, behavior: 'smooth' });
+  };
+
+  const handleMobileTrackScroll = () => {
+    const el = mobileTrackRef.current;
+    if (!el || el.clientWidth <= 0) return;
+    if (window.innerWidth >= 1024) return;
+    const idx = Math.max(0, Math.min(2, Math.round(el.scrollLeft / el.clientWidth))) as 0 | 1 | 2;
+    if (programmaticScrollRef.current !== null) {
+      if (idx === programmaticScrollRef.current) {
+        programmaticScrollRef.current = null;
+      }
+      return;
+    }
+    if (idx !== mobilePage) setMobilePage(idx);
+  };
 
   // Resume session on refresh if tab has matching token
   useEffect(() => {
@@ -113,6 +145,7 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
 
       if (e.key === 'Escape') {
         setShowReactions(false);
+        setShowMobileAudio(false);
         setShowAmbient(false);
         setShowSettings(false);
         return;
@@ -123,6 +156,7 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
       if (e.key === '/') {
         e.preventDefault();
         setTab('queue');
+        goToMobilePage(2);
         requestAnimationFrame(() => {
           const searchInput = document.querySelector<HTMLInputElement>('input[placeholder*="Search songs"]');
           searchInput?.focus();
@@ -278,18 +312,18 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
       <div className="grain-overlay" />
       <ReactionOverlay reactions={reactions} />
 
-      {/* Main Content Container */}
-      <div className="relative z-10 flex min-h-[100dvh] flex-col px-4 pt-4 pb-28 md:px-7 md:pt-5">
+      {/* Main Content Container: locked 100dvh carousel on mobile, asymmetric grid on lg+ */}
+      <div className="relative z-10 flex h-[100dvh] flex-col overflow-hidden px-3 pt-2.5 pb-[calc(82px+env(safe-area-inset-bottom))] lg:h-auto lg:min-h-[100dvh] lg:overflow-visible lg:px-7 lg:pt-5 lg:pb-28">
         {/* Top Floating Minimal Header */}
-        <header className="flex flex-wrap items-center justify-between gap-3 pb-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="flex shrink-0 items-center justify-between gap-2 pb-2 lg:flex-wrap lg:gap-3 lg:pb-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 lg:gap-3">
             <button
               type="button"
               onClick={() => {
                 leaveRoom();
                 onLeave();
               }}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.6)] text-[var(--ink-secondary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--ink-primary)]"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.6)] text-[var(--ink-secondary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--ink-primary)] lg:h-9 lg:w-9"
               title="Leave room"
             >
               <ArrowLeft size={15} weight="light" />
@@ -297,33 +331,33 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
             <div className="min-w-0">
               <div className="flex items-baseline gap-2.5">
                 <span className="brand-wordmark hidden text-[11px] text-[var(--brass)] sm:inline">AFTERHOURS</span>
-                <h1 className="font-serif-display truncate text-2xl leading-none text-[var(--ink-primary)] md:text-3xl">
+                <h1 className="font-serif-display truncate text-xl leading-none text-[var(--ink-primary)] sm:text-2xl lg:text-3xl">
                   {roomName || 'Late Checkout'}
                 </h1>
               </div>
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-muted)]">
+              <div className="mt-0.5 flex flex-nowrap items-center gap-1.5 overflow-hidden text-[10px] text-[var(--ink-muted)] lg:mt-1 lg:gap-2 lg:text-[11px]">
                 <button
                   type="button"
                   onClick={() => void handleCopyCode()}
-                  className="font-mono-num flex items-center gap-1 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.5)] px-2 py-0.5 text-[10px] tracking-[0.08em] text-[var(--brass)] transition hover:border-[var(--brass-border)]"
+                  className="font-mono-num flex shrink-0 items-center gap-1 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.5)] px-2 py-0.5 text-[10px] tracking-[0.08em] text-[var(--brass)] transition hover:border-[var(--brass-border)]"
                   title="Copy invite link"
                 >
                   {copied ? <Check size={10} weight="bold" /> : <Copy size={10} weight="light" />}
-                  {copied ? 'Copied Link' : storeCode}
+                  {copied ? 'Copied' : storeCode}
                 </button>
-                <span className="font-mono-num flex items-center gap-1.5">
+                <span className="font-mono-num flex items-center gap-1.5 truncate">
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                       connection === 'live' && clockSynced ? 'bg-[var(--brass)]' : 'bg-[var(--ink-muted)]'
                     }`}
                   />
-                  {syncLabel}
+                  <span className="truncate">{syncLabel}</span>
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 lg:gap-2.5">
             {/* Room Settings / CRUD button (owner or host on unowned rooms) */}
             {((ownerUserId && ownerUserId === authUserId) || (!ownerUserId && you?.isHost)) && (
               <button
@@ -341,15 +375,19 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
               <button
                 type="button"
                 onClick={() => sendControl({ action: 'setHostOnlyControl', enabled: !hostOnlyControl })}
-                className="flex items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.62)] px-3 py-1.5 text-[11px] text-[var(--ink-secondary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
+                className="flex h-8 items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.62)] px-2.5 text-[11px] text-[var(--ink-secondary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--brass)] lg:px-3"
+                title={hostOnlyControl ? 'Host Mode' : 'Shared Mode'}
               >
                 {hostOnlyControl ? <LockSimple size={12} weight="light" /> : <LockSimpleOpen size={12} weight="light" />}
-                <span>{hostOnlyControl ? 'Host Mode' : 'Shared Mode'}</span>
+                <span className="hidden md:inline">{hostOnlyControl ? 'Host Mode' : 'Shared Mode'}</span>
               </button>
             ) : (
-              <span className="flex items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.5)] px-3 py-1.5 text-[11px] text-[var(--ink-muted)]">
+              <span
+                className="flex h-8 items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.5)] px-2.5 text-[11px] text-[var(--ink-muted)] lg:px-3"
+                title={hostOnlyControl ? 'Host Controls' : 'Shared'}
+              >
                 {hostOnlyControl ? <LockSimple size={12} weight="light" /> : <LockSimpleOpen size={12} weight="light" />}
-                {hostOnlyControl ? 'Host Controls' : 'Shared'}
+                <span className="hidden md:inline">{hostOnlyControl ? 'Host Controls' : 'Shared'}</span>
               </span>
             )}
 
@@ -358,14 +396,15 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
               <button
                 type="button"
                 onClick={() => setShowAmbient((v) => !v)}
-                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] backdrop-blur-md transition ${
+                className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] backdrop-blur-md transition lg:px-3 ${
                   ambientMode !== 'off'
                     ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
                     : 'border-[var(--hairline)] bg-[rgba(24,20,17,0.62)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
+                title="Ambient sound"
               >
                 {ambientMode === 'rain' ? <CloudRain size={13} weight="light" /> : <VinylRecord size={13} weight="light" />}
-                <span className="hidden sm:inline">
+                <span className="hidden md:inline">
                   {ambientMode === 'off' ? 'Ambient' : ambientMode === 'vinyl' ? 'Vinyl Hiss' : 'Night Rain'}
                 </span>
               </button>
@@ -451,19 +490,63 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
           </div>
         )}
 
-        {/* Main 3-Zone Asymmetric Stage */}
-        <main className="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-12 lg:min-h-[calc(100dvh-195px)]">
-          {/* Left: Spinning Vinyl & Album Sleeve Hero Stage */}
-          <section className="flex flex-col items-center justify-center py-4 lg:col-span-4 lg:py-0">
-            <div className="relative flex w-full max-w-[340px] items-center justify-center">
+        {/* Mobile 3-Screen Swipe Switcher (Vinyl ↔ Lyrics ↔ Lounge) */}
+        <div className="mb-2 flex shrink-0 items-center justify-center lg:hidden">
+          <nav
+            aria-label="Mobile room view"
+            className="glass-pill relative grid w-full max-w-[330px] grid-cols-3 rounded-full p-1"
+          >
+            {(
+              [
+                { index: 0 as const, label: 'Vinyl', icon: VinylRecord },
+                { index: 1 as const, label: 'Lyrics', icon: MusicNotesSimple },
+                { index: 2 as const, label: 'Lounge', icon: Queue, badge: upcomingCount + ballotCount },
+              ]
+            ).map(({ index, label, icon: Icon, badge }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => goToMobilePage(index)}
+                className={`relative flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[11px] font-medium transition-colors ${
+                  mobilePage === index ? 'text-[var(--brass)]' : 'text-[var(--ink-secondary)]'
+                }`}
+              >
+                {mobilePage === index && (
+                  <motion.span
+                    layoutId="mobile-stage-pill"
+                    transition={{ type: 'spring', stiffness: 400, damping: 34 }}
+                    className="absolute inset-0 rounded-full bg-[var(--brass-soft)] ring-1 ring-[var(--brass-border)]"
+                  />
+                )}
+                <Icon size={13} weight="light" className="relative z-10 shrink-0" />
+                <span className="relative z-10">{label}</span>
+                {badge && badge > 0 ? (
+                  <span className="font-mono-num relative z-10 rounded-full bg-[rgba(212,180,117,0.2)] px-1.5 text-[9px] text-[var(--brass)]">
+                    {badge}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        {/* Main Stage: Horizontal Snap Carousel on Mobile (<lg), 3-Column Asymmetric Grid on Desktop (lg+) */}
+        <main
+          ref={mobileTrackRef}
+          onScroll={handleMobileTrackScroll}
+          className="no-scrollbar flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden lg:grid lg:min-h-[calc(100dvh-195px)] lg:grid-cols-12 lg:gap-5 lg:overflow-visible"
+        >
+          {/* Slide 1 / Left: Spinning Vinyl & Album Sleeve Hero Stage */}
+          <section className="flex h-full w-full shrink-0 snap-start snap-always flex-col items-center justify-center overflow-y-auto px-2 py-1 lg:col-span-4 lg:h-auto lg:w-auto lg:overflow-visible lg:px-0 lg:py-0">
+            <div className="relative flex w-full max-w-[290px] items-center justify-center sm:max-w-[330px] lg:max-w-[340px]">
               {/* Peeking spinning vinyl disc */}
               <div
-                className={`vinyl-disc absolute right-[-14%] h-[230px] w-[230px] rounded-full sm:h-[260px] sm:w-[260px] vinyl-spinning ${
+                className={`vinyl-disc absolute right-[-12%] h-[196px] w-[196px] rounded-full sm:right-[-14%] sm:h-[235px] sm:w-[235px] lg:h-[260px] lg:w-[260px] vinyl-spinning ${
                   playback.isPlaying && !locallyPaused ? '' : 'vinyl-paused'
                 }`}
               >
-                <div className="absolute left-1/2 top-1/2 flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--brass-border)] bg-[#231b16]">
-                  <div className="h-3.5 w-3.5 rounded-full bg-[#120f0d] ring-1 ring-[var(--brass)]/40" />
+                <div className="absolute left-1/2 top-1/2 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--brass-border)] bg-[#231b16] lg:h-20 lg:w-20">
+                  <div className="h-3 w-3 rounded-full bg-[#120f0d] ring-1 ring-[var(--brass)]/40 lg:h-3.5 lg:w-3.5" />
                 </div>
               </div>
 
@@ -475,14 +558,14 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
                   animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
                   exit={{ opacity: 0, scale: 0.96, filter: 'blur(4px)' }}
                   transition={{ duration: 0.42, ease: [0.32, 0.72, 0, 1] }}
-                  className="double-bezel relative z-10 aspect-square w-[250px] rounded-[1.8rem] sm:w-[280px]"
+                  className="double-bezel relative z-10 aspect-square w-[212px] rounded-[1.6rem] sm:w-[250px] lg:w-[280px] lg:rounded-[1.8rem]"
                 >
-                  <div className="double-bezel-inner flex h-full w-full items-center justify-center overflow-hidden rounded-[calc(1.8rem-6px)]">
+                  <div className="double-bezel-inner flex h-full w-full items-center justify-center overflow-hidden rounded-[calc(1.6rem-6px)] lg:rounded-[calc(1.8rem-6px)]">
                     {track?.artworkUrl ? (
                       <img src={resolveArtworkUrl(track.artworkUrl) ?? ''} alt={track.title} className="h-full w-full object-cover" />
                     ) : (
-                      <div className="flex flex-col items-center gap-3 px-6 text-center">
-                        <VinylRecord size={36} weight="light" className="text-[var(--brass)]/70" />
+                      <div className="flex flex-col items-center gap-2.5 px-6 text-center">
+                        <VinylRecord size={34} weight="light" className="text-[var(--brass)]/70" />
                         <p className="font-serif-display text-lg text-[var(--ink-muted)]">
                           Ready to spin
                         </p>
@@ -493,89 +576,116 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
               </AnimatePresence>
             </div>
 
-            <div className="mt-8 w-full max-w-[340px] text-center lg:text-left">
+            <div className="mt-5 w-full max-w-[320px] text-center lg:mt-8 lg:max-w-[340px] lg:text-left">
               <div className="inline-flex items-center gap-2 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.55)] px-2.5 py-0.5 text-[10px] uppercase tracking-[0.14em] text-[var(--brass)]">
                 {track ? track.formatLabel : 'Idle Room'}
               </div>
-              <h2 className="font-serif-display mt-2.5 truncate text-3xl leading-tight text-[var(--ink-primary)]">
+              <h2 className="font-serif-display mt-2 truncate text-2xl leading-tight text-[var(--ink-primary)] sm:text-3xl">
                 {track?.title ?? 'No track playing'}
               </h2>
               <p className="mt-1 truncate text-sm text-[var(--ink-secondary)]">
-                {track ? track.artist : 'Search a song or drop a file in Queue'}
+                {track ? track.artist : 'Swipe to Lounge to queue or drop audio'}
               </p>
               {track?.uploadedBy && (
                 <p className="mt-1 text-[11px] text-[var(--ink-muted)]">Uploaded by {track.uploadedBy}</p>
               )}
+
+              {/* Mobile quick-jump shortcuts */}
+              <div className="mt-4 flex items-center justify-center gap-2 lg:hidden">
+                <button
+                  type="button"
+                  onClick={() => goToMobilePage(1)}
+                  className="rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.58)] px-3 py-1 text-[11px] text-[var(--ink-secondary)] transition hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
+                >
+                  Swipe for Lyrics →
+                </button>
+                {!track && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('queue');
+                      goToMobilePage(2);
+                    }}
+                    className="rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] px-3 py-1 text-[11px] text-[var(--brass)]"
+                  >
+                    + Add Song
+                  </button>
+                )}
+              </div>
             </div>
           </section>
 
-          {/* Center: Apple Music-Style Syllable-Synced Lyrics Stage */}
-          <section className="glass-panel flex min-h-[380px] flex-col rounded-[2rem] p-5 lg:col-span-4 lg:max-h-[calc(100dvh-195px)]">
-            <LyricsPanel />
+          {/* Slide 2 / Center: Apple Music-Style Syllable-Synced Lyrics Stage */}
+          <section className="flex h-full w-full shrink-0 snap-start snap-always px-0.5 lg:col-span-4 lg:h-auto lg:w-auto lg:px-0">
+            <div className="glass-panel flex h-full w-full flex-col rounded-[1.75rem] p-4 sm:p-5 lg:min-h-[380px] lg:max-h-[calc(100dvh-195px)] lg:rounded-[2rem]">
+              <LyricsPanel />
+            </div>
           </section>
 
-          {/* Right: Social Rail (Queue / Ballot / Chat / Doodle) */}
-          <section className="glass-panel flex min-h-[420px] flex-col rounded-[2rem] p-4 lg:col-span-4 lg:max-h-[calc(100dvh-195px)]">
-            {/* Tactile Sliding-Pill Segmented Tab Switcher */}
-            <nav className="relative mb-3 grid grid-cols-5 gap-0.5 rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.65)] p-1">
-              {(
-                [
-                  { id: 'queue', label: 'Queue', icon: Queue, badge: upcomingCount },
-                  { id: 'ballot', label: 'Vote', icon: ListChecks, badge: ballotCount },
-                  { id: 'chat', label: 'Chat', icon: ChatCircleText },
-                  { id: 'doodle', label: 'Doodle', icon: PencilLine },
-                  { id: 'history', label: 'Log', icon: ClockCounterClockwise },
-                ] as { id: SideTab; label: string; icon: typeof Queue; badge?: number }[]
-              ).map(({ id, label, icon: Icon, badge }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setTab(id)}
-                  className={`relative flex items-center justify-center gap-1 rounded-full py-1.5 text-[10px] transition-colors sm:text-[11px] ${
-                    tab === id ? 'text-[var(--brass)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-                  }`}
-                >
-                  {tab === id && (
-                    <motion.span
-                      layoutId="room-rail-tab"
-                      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                      className="absolute inset-0 rounded-full bg-[var(--brass-soft)] ring-1 ring-[var(--brass-border)]"
-                    />
-                  )}
-                  <Icon size={12} weight="light" className="relative z-10 shrink-0" />
-                  <span className="relative z-10 hidden xl:inline">{label}</span>
-                  {badge && badge > 0 ? (
-                    <motion.span
-                      key={`${id}-${badge}`}
-                      initial={{ scale: 1.4 }}
-                      animate={{ scale: 1 }}
-                      transition={{ type: 'spring', stiffness: 420, damping: 20 }}
-                      className="font-mono-num relative z-10 rounded-full bg-[rgba(212,180,117,0.18)] px-1 text-[9px] text-[var(--brass)]"
-                    >
-                      {badge}
-                    </motion.span>
-                  ) : null}
-                </button>
-              ))}
-            </nav>
+          {/* Slide 3 / Right: Social Rail (Queue / Ballot / Chat / Doodle / Log) */}
+          <section className="flex h-full w-full shrink-0 snap-start snap-always px-0.5 lg:col-span-4 lg:h-auto lg:w-auto lg:px-0">
+            <div className="glass-panel flex h-full w-full flex-col rounded-[1.75rem] p-3.5 sm:p-4 lg:min-h-[420px] lg:max-h-[calc(100dvh-195px)] lg:rounded-[2rem]">
+              {/* Tactile Sliding-Pill Segmented Tab Switcher */}
+              <nav className="relative mb-2.5 grid grid-cols-5 gap-0.5 rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.65)] p-1 lg:mb-3">
+                {(
+                  [
+                    { id: 'queue', label: 'Queue', icon: Queue, badge: upcomingCount },
+                    { id: 'ballot', label: 'Vote', icon: ListChecks, badge: ballotCount },
+                    { id: 'chat', label: 'Chat', icon: ChatCircleText },
+                    { id: 'doodle', label: 'Draw', icon: PencilLine },
+                    { id: 'history', label: 'Log', icon: ClockCounterClockwise },
+                  ] as { id: SideTab; label: string; icon: typeof Queue; badge?: number }[]
+                ).map(({ id, label, icon: Icon, badge }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTab(id)}
+                    className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full py-1 text-[9px] transition-colors sm:flex-row sm:gap-1 sm:py-1.5 sm:text-[11px] ${
+                      tab === id ? 'text-[var(--brass)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    {tab === id && (
+                      <motion.span
+                        layoutId="room-rail-tab"
+                        transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                        className="absolute inset-0 rounded-full bg-[var(--brass-soft)] ring-1 ring-[var(--brass-border)]"
+                      />
+                    )}
+                    <Icon size={12} weight="light" className="relative z-10 shrink-0" />
+                    <span className="relative z-10 lg:hidden xl:inline">{label}</span>
+                    {badge && badge > 0 ? (
+                      <motion.span
+                        key={`${id}-${badge}`}
+                        initial={{ scale: 1.4 }}
+                        animate={{ scale: 1 }}
+                        transition={{ type: 'spring', stiffness: 420, damping: 20 }}
+                        className="font-mono-num relative z-10 hidden rounded-full bg-[rgba(212,180,117,0.18)] px-1 text-[9px] text-[var(--brass)] sm:inline"
+                      >
+                        {badge}
+                      </motion.span>
+                    ) : null}
+                  </button>
+                ))}
+              </nav>
 
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={tab}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
-                  className="h-full"
-                >
-                  {tab === 'queue' && <QueuePanel />}
-                  {tab === 'ballot' && <BallotPanel />}
-                  {tab === 'chat' && <ChatPanel />}
-                  {tab === 'doodle' && <DoodleCanvas />}
-                  {tab === 'history' && <HistoryPanel />}
-                </motion.div>
-              </AnimatePresence>
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={tab}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
+                    className="h-full"
+                  >
+                    {tab === 'queue' && <QueuePanel />}
+                    {tab === 'ballot' && <BallotPanel />}
+                    {tab === 'chat' && <ChatPanel />}
+                    {tab === 'doodle' && <DoodleCanvas />}
+                    {tab === 'history' && <HistoryPanel />}
+                  </motion.div>
+                </AnimatePresence>
+              </div>
             </div>
           </section>
         </main>
@@ -607,9 +717,177 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
         </AnimatePresence>
       </div>
 
-      {/* Bottom Floating Liquid-Glass Transport Pill */}
-      <footer className="fixed bottom-4 left-1/2 z-30 w-[calc(100%-24px)] max-w-[920px] -translate-x-1/2">
-        <div className="glass-pill flex flex-wrap items-center justify-between gap-3 rounded-3xl px-4 py-2.5 md:flex-nowrap md:rounded-full md:px-5">
+      {/* Bottom Compact Mobile Miniplayer (<lg) & Full Desktop Transport Dock (lg+) */}
+      <footer className="fixed bottom-[max(10px,env(safe-area-inset-bottom))] left-1/2 z-30 w-[calc(100%-20px)] max-w-[920px] -translate-x-1/2 lg:bottom-4 lg:w-[calc(100%-24px)]">
+        {/* Mobile Miniplayer */}
+        <div className="glass-pill relative overflow-hidden rounded-[1.45rem] px-3 pt-2 pb-1.5 lg:hidden">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (!track) {
+                  setTab('queue');
+                  goToMobilePage(2);
+                } else {
+                  goToMobilePage(0);
+                }
+              }}
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            >
+              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-[var(--hairline)] bg-[rgba(24,20,17,0.8)]">
+                {track?.artworkUrl ? (
+                  <img src={resolveArtworkUrl(track.artworkUrl) ?? ''} alt={track.title} className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-[var(--brass)]/70">
+                    <VinylRecord size={18} weight="light" />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-medium leading-tight text-[var(--ink-primary)]">
+                  {track?.title ?? 'Ready to spin'}
+                </p>
+                <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-[var(--ink-secondary)]">
+                  <span className="truncate">{track ? track.artist : 'Tap to search or drop audio'}</span>
+                  {track && (
+                    <span className="font-mono-num shrink-0 text-[10px] text-[var(--ink-muted)]">
+                      · {formatTime(effectivePlayhead)}/{maxDur > 0 ? formatTime(maxDur) : '--:--'}
+                    </span>
+                  )}
+                </p>
+              </div>
+            </button>
+
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                disabled={locked || !track}
+                onClick={() => sendControl({ action: 'previous' })}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-secondary)] transition hover:text-[var(--ink-primary)] disabled:opacity-35"
+                title="Previous"
+              >
+                <SkipBack size={15} weight="light" />
+              </button>
+              <motion.button
+                whileTap={{ scale: 0.9 }}
+                type="button"
+                disabled={!track}
+                onClick={togglePlayLocalOrRoom}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--brass)] text-[#181411] transition-colors hover:bg-[var(--brass-hover)] disabled:opacity-40"
+                title={playback.isPlaying && !locallyPaused ? 'Pause' : 'Play'}
+              >
+                {playback.isPlaying && !locallyPaused ? <Pause size={15} weight="fill" /> : <Play size={15} weight="fill" />}
+              </motion.button>
+              <button
+                type="button"
+                disabled={locked || !track}
+                onClick={() => sendControl({ action: 'next' })}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-secondary)] transition hover:text-[var(--ink-primary)] disabled:opacity-35"
+                title="Next"
+              >
+                <SkipForward size={15} weight="light" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMobileAudio((v) => !v)}
+                className={`flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                  showMobileAudio
+                    ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
+                    : 'border-[var(--hairline)] text-[var(--ink-secondary)]'
+                }`}
+                title="Reactions & Audio"
+              >
+                <Sparkle size={14} weight="light" />
+              </button>
+            </div>
+          </div>
+
+          {/* Slim bottom scrubbable progress track */}
+          <div className="mt-1.5 flex items-center">
+            <input
+              type="range"
+              min={0}
+              max={Math.max(1, maxDur)}
+              step={0.5}
+              value={Math.min(effectivePlayhead, Math.max(1, maxDur))}
+              disabled={locked || !track || maxDur <= 0}
+              onChange={(e) => setScrubPreview(Number(e.target.value))}
+              onPointerUp={(e) => {
+                const sec = Number((e.target as HTMLInputElement).value);
+                setScrubPreview(null);
+                sendControl({ action: 'seek', positionMs: Math.round(sec * 1000) });
+              }}
+              className="brass-range w-full"
+              aria-label="Mobile playback position"
+            />
+          </div>
+
+          {/* Mobile Reactions + Volume Popover */}
+          <AnimatePresence>
+            {showMobileAudio && (
+              <motion.div
+                initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                transition={{ duration: 0.16 }}
+                className="mt-2 flex flex-col gap-2 border-t border-[var(--hairline)] pt-2"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  {ALLOWED_REACTION_SYMBOLS.map((sym) => (
+                    <button
+                      key={sym}
+                      type="button"
+                      onClick={() => {
+                        sendReaction(sym);
+                        setShowMobileAudio(false);
+                      }}
+                      className="flex h-8 flex-1 items-center justify-center rounded-full bg-white/[0.04] text-[var(--ink-secondary)] transition hover:bg-[var(--brass-soft)] hover:text-[var(--brass)]"
+                      title={sym}
+                    >
+                      <ReactionGlyph symbol={sym} size={15} />
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 px-1 pb-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setVolume(volume, !muted)}
+                    className="rounded-full p-1 text-[var(--ink-secondary)]"
+                    aria-label={muted ? 'Unmute' : 'Mute'}
+                  >
+                    {muted || volume === 0 ? <SpeakerSlash size={15} weight="light" /> : <SpeakerHigh size={15} weight="light" />}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={muted ? 0 : volume}
+                    onChange={(e) => setVolume(Number(e.target.value), false)}
+                    className="brass-range flex-1"
+                    aria-label="Mobile volume"
+                  />
+                  {you?.isHost && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const steps = [0, 3, 6, 9, 12];
+                        const next = steps[(steps.indexOf(crossfadeSec) + 1) % steps.length] ?? 6;
+                        sendControl({ action: 'setCrossfade', seconds: next });
+                      }}
+                      className="font-mono-num rounded-full border border-[var(--hairline)] px-2.5 py-0.5 text-[10px] text-[var(--brass)]"
+                    >
+                      {crossfadeSec === 0 ? 'XF Off' : `XF ${crossfadeSec}s`}
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Desktop Full Floating Transport Pill */}
+        <div className="glass-pill hidden items-center justify-between gap-3 rounded-full px-5 py-2.5 lg:flex">
           {/* Transport Controls */}
           <div className="flex items-center gap-2">
             <button

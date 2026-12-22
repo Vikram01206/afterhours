@@ -192,6 +192,16 @@ input[type="range"].brass-range {
   appearance: none;
   background: transparent;
   cursor: pointer;
+  touch-action: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 input[type="range"].brass-range::-webkit-slider-runnable-track {
