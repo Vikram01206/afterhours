@@ -43,8 +43,12 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [roomName, setRoomName] = useState('');
   const [roomDesc, setRoomDesc] = useState('');
+  const [roomPassword, setRoomPassword] = useState('');
   const [isPublic, setIsPublic] = useState(true);
   const [hostOnly, setHostOnly] = useState(false);
+  const [passwordTarget, setPasswordTarget] = useState<{ code: string; name?: string } | null>(null);
+  const [joinPassword, setJoinPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -56,39 +60,68 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
 
   const effectiveName = () => (authUser?.displayName || displayName.trim() || 'Listener');
 
-  const handleJoin = async (code: string) => {
+  const handleJoin = async (code: string, knownRoom?: { name?: string; hasPassword?: boolean }, suppliedPassword?: string) => {
     const clean = code.trim().toUpperCase();
     if (!clean) {
       setFormError('Enter a room code to join.');
       return;
     }
+    if (knownRoom?.hasPassword && !suppliedPassword) {
+      setPasswordTarget({ code: clean, name: knownRoom.name });
+      setJoinPassword('');
+      setPasswordError(null);
+      return;
+    }
     setFormError(null);
+    setPasswordError(null);
     setBusy(true);
     try {
-      const joined = await joinRoom(clean, effectiveName());
+      const joined = await joinRoom(clean, effectiveName(), suppliedPassword);
+      setPasswordTarget(null);
+      setJoinPassword('');
       onEnterRoom(joined);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to join room.');
+      const errCode = (err as { code?: string }).code;
+      const msg = err instanceof Error ? err.message : 'Unable to join room.';
+      if (errCode === 'password_required' || errCode === 'invalid_password') {
+        setPasswordTarget({ code: clean, name: knownRoom?.name });
+        setPasswordError(errCode === 'invalid_password' ? msg : null);
+      } else {
+        setFormError(msg);
+        if (passwordTarget) setPasswordError(msg);
+      }
     } finally {
       setBusy(false);
     }
   };
 
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordTarget) return;
+    await handleJoin(passwordTarget.code, { name: passwordTarget.name, hasPassword: true }, joinPassword);
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (roomPassword.trim().length < 4) {
+      setFormError('Set a room password (at least 4 characters).');
+      return;
+    }
     setBusy(true);
     try {
       const created = await createRoom({
         name: roomName.trim() || 'Late Checkout',
         description: roomDesc.trim(),
         isPublic,
+        password: roomPassword.trim(),
         displayName: effectiveName(),
         hostOnlyControl: hostOnly,
       });
       setShowCreate(false);
       setRoomName('');
       setRoomDesc('');
+      setRoomPassword('');
       onEnterRoom(created);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to create room.');
@@ -359,10 +392,10 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                         <motion.button
                           whileTap={{ scale: 0.94 }}
                           type="button"
-                          onClick={() => void handleJoin(room.code)}
+                          onClick={() => void handleJoin(room.code, room)}
                           className="shrink-0 rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] px-3.5 py-1 text-[11px] text-[var(--brass)] transition hover:bg-[var(--brass)] hover:text-[#181411]"
                         >
-                          Enter
+                          {room.hasPassword ? 'Unlock & Enter' : 'Enter'}
                         </motion.button>
                       </div>
                     </motion.div>
@@ -416,10 +449,11 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                   <div className="flex items-start justify-between gap-4">
                     <button
                       type="button"
-                      onClick={() => void handleJoin(featured.code)}
+                      onClick={() => void handleJoin(featured.code, featured)}
                       className="min-w-0 flex-1 text-left"
                     >
-                      <span className="font-mono-num text-[11px] tracking-[0.14em] text-[var(--brass)]">
+                      <span className="font-mono-num inline-flex items-center gap-1.5 text-[11px] tracking-[0.14em] text-[var(--brass)]">
+                        {featured.hasPassword && <LockSimple size={11} weight="fill" />}
                         {featured.code} · {featured.hostOnlyControl ? 'Host Mode' : 'Shared Queue'}
                       </span>
                       <h4 className="font-serif-display mt-2 text-3xl text-[var(--ink-primary)]">
@@ -518,11 +552,14 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                   >
                     <button
                       type="button"
-                      onClick={() => void handleJoin(room.code)}
+                      onClick={() => void handleJoin(room.code, room)}
                       className="min-w-0 flex-1 text-left"
                     >
                       <div className="flex items-center gap-2">
-                        <span className="font-mono-num text-[10px] tracking-[0.12em] text-[var(--brass)]">{room.code}</span>
+                        <span className="font-mono-num inline-flex items-center gap-1 text-[10px] tracking-[0.12em] text-[var(--brass)]">
+                          {room.hasPassword && <LockSimple size={10} weight="fill" />}
+                          {room.code}
+                        </span>
                         <span className="text-[10px] text-[var(--ink-muted)]">· {room.memberCount} listening</span>
                       </div>
                       <p className="font-serif-display mt-1 truncate text-xl text-[var(--ink-primary)]">{room.name}</p>
@@ -566,7 +603,7 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                       )}
                       <button
                         type="button"
-                        onClick={() => void handleJoin(room.code)}
+                        onClick={() => void handleJoin(room.code, room)}
                         aria-label={`Enter ${room.name}`}
                         className="rounded-full p-1.5 text-[var(--ink-muted)] transition hover:text-[var(--brass)]"
                       >
@@ -633,6 +670,20 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                     maxLength={160}
                     placeholder="Ilaiyaraaja, rain & quiet conversations..."
                     className="w-full rounded-xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.78)] px-3.5 py-2 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">Room Password (Required)</span>
+                  <input
+                    type="password"
+                    required
+                    minLength={4}
+                    maxLength={64}
+                    value={roomPassword}
+                    onChange={(e) => setRoomPassword(e.target.value)}
+                    placeholder="4+ character room passcode"
+                    className="w-full rounded-xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.78)] px-3.5 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
                   />
                 </label>
 
@@ -731,6 +782,71 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                 </button>
               </div>
             </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Room Password Prompt Modal */}
+      <AnimatePresence>
+        {passwordTarget && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c0a08]/78 p-4 backdrop-blur-md"
+            onClick={(e) => e.target === e.currentTarget && setPasswordTarget(null)}
+            onKeyDown={(e) => e.key === 'Escape' && setPasswordTarget(null)}
+          >
+            <motion.form
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 8 }}
+              transition={SPRING}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="room-pass-title"
+              onSubmit={handlePasswordSubmit}
+              className="glass-pill w-full max-w-sm rounded-[2rem] p-6"
+            >
+              <span className="font-mono-num inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.16em] text-[var(--brass)]">
+                <LockSimple size={11} weight="fill" />
+                Room {passwordTarget.code}
+              </span>
+              <h3 id="room-pass-title" className="font-serif-display mt-1 text-2xl text-[var(--ink-primary)]">
+                {passwordTarget.name || 'Enter Password'}
+              </h3>
+              <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                Enter the room passcode to enter & sync playback.
+              </p>
+
+              <input
+                type="password"
+                required
+                autoFocus
+                value={joinPassword}
+                onChange={(e) => setJoinPassword(e.target.value)}
+                placeholder="Room password"
+                className="mt-4 w-full rounded-xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.82)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
+              />
+              {passwordError && <p className="mt-2.5 text-xs text-red-300">{passwordError}</p>}
+
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPasswordTarget(null)}
+                  className="rounded-full border border-[var(--hairline)] px-4 py-2 text-xs text-[var(--ink-secondary)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-full bg-[var(--brass)] px-5 py-2 text-xs font-semibold text-[#181411] hover:bg-[var(--brass-hover)] disabled:opacity-50"
+                >
+                  {busy ? 'Unlocking...' : 'Step Inside'}
+                </button>
+              </div>
+            </motion.form>
           </motion.div>
         )}
       </AnimatePresence>

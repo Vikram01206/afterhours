@@ -31,6 +31,7 @@ import { uploadToUnifiedTrack, type RoomStore } from '../db/store.js';
 import type { StorageAdapter } from '../storage/adapter.js';
 import type { ProviderRegistry } from '../providers/registry.js';
 import { RateLimiter, wsClientFrameSchema } from '../security.js';
+import { hashPassword, verifyPassword } from '../auth.js';
 
 interface MemberSession {
   member: RoomMember;
@@ -46,6 +47,7 @@ interface LiveRoom {
   name: string;
   description: string;
   isPublic: boolean;
+  passwordHash: string | null;
   ownerUserId: string | null;
   ownerName: string | null;
   createdAtMs: number;
@@ -86,6 +88,7 @@ export class RoomManager {
         name: stored.name,
         description: stored.description,
         isPublic: stored.isPublic,
+        passwordHash: stored.passwordHash,
         ownerUserId: stored.ownerUserId,
         ownerName: stored.ownerName,
         createdAtMs: stored.createdAtMs,
@@ -171,6 +174,7 @@ export class RoomManager {
       name: room.name,
       description: room.description,
       isPublic: room.isPublic,
+      passwordHash: room.passwordHash,
       ownerUserId: room.ownerUserId,
       ownerName: room.ownerName,
       hostMemberId: this.hostMemberId(room),
@@ -230,6 +234,7 @@ export class RoomManager {
       name: room.name,
       description: room.description,
       isPublic: room.isPublic,
+      hasPassword: Boolean(room.passwordHash),
       ownerUserId: room.ownerUserId,
       ownerName: room.ownerName,
       createdAtMs: room.createdAtMs,
@@ -264,6 +269,7 @@ export class RoomManager {
       name: room.name,
       description: room.description,
       isPublic: room.isPublic,
+      hasPassword: Boolean(room.passwordHash),
       ownerUserId: room.ownerUserId,
       ownerName: room.ownerName,
       hostName: host?.member.displayName ?? room.ownerName ?? 'Open Room',
@@ -361,12 +367,13 @@ export class RoomManager {
     return false;
   }
 
-  updateRoom(
+  async updateRoom(
     rawCode: string,
     patch: {
       name?: string;
       description?: string;
       isPublic?: boolean;
+      password?: string;
       hostOnlyControl?: boolean;
       doodleLocked?: boolean;
       autoplayEnabled?: boolean;
@@ -374,7 +381,7 @@ export class RoomManager {
       maxMembers?: number;
     },
     actor: { userId?: string | null; roomToken?: string | null },
-  ): RoomSummary {
+  ): Promise<RoomSummary> {
     const room = this.getRoom(rawCode);
     if (!room) throw Object.assign(new Error('Room not found'), { statusCode: 404 });
     if (!this.canManageRoom(room, actor)) {
@@ -383,6 +390,9 @@ export class RoomManager {
     if (typeof patch.name === 'string' && patch.name.trim()) room.name = patch.name.trim().slice(0, 60);
     if (typeof patch.description === 'string') room.description = patch.description.trim().slice(0, 160);
     if (typeof patch.isPublic === 'boolean') room.isPublic = patch.isPublic;
+    if (typeof patch.password === 'string' && patch.password.trim().length >= 4) {
+      room.passwordHash = await hashPassword(patch.password.trim());
+    }
     if (typeof patch.hostOnlyControl === 'boolean') room.hostOnlyControl = patch.hostOnlyControl;
     if (typeof patch.doodleLocked === 'boolean') room.doodleLocked = patch.doodleLocked;
     if (typeof patch.autoplayEnabled === 'boolean') room.autoplayEnabled = patch.autoplayEnabled;
@@ -426,24 +436,27 @@ export class RoomManager {
     await this.storage.deletePrefix(`uploads/${room.code}`);
   }
 
-  createRoom(params: {
+  async createRoom(params: {
     name?: string;
     description?: string;
     isPublic?: boolean;
+    password: string;
     ownerUserId?: string | null;
     ownerName?: string | null;
     displayName: string;
     hostOnlyControl?: boolean;
     maxMembers?: number;
-  }): JoinRoomResponse {
+  }): Promise<JoinRoomResponse> {
     const now = Date.now();
     const code = this.generateCode();
     const roomName = (params.name?.trim() || 'Late Checkout').slice(0, 60);
+    const passwordHash = await hashPassword(params.password.trim());
     const room: LiveRoom = {
       code,
       name: roomName,
       description: (params.description?.trim() || '').slice(0, 160),
       isPublic: params.isPublic ?? true,
+      passwordHash,
       ownerUserId: params.ownerUserId ?? null,
       ownerName: params.ownerName ?? null,
       createdAtMs: now,
@@ -465,13 +478,34 @@ export class RoomManager {
     };
     this.rooms.set(code, room);
     this.persistRoom(room);
-    return this.joinRoom(code, params.displayName, true);
+    return this.joinRoom(code, params.displayName, { forceHost: true });
   }
 
-  joinRoom(rawCode: string, rawDisplayName: string, forceHost = false): JoinRoomResponse {
+  async joinRoom(
+    rawCode: string,
+    rawDisplayName: string,
+    opts: { forceHost?: boolean; password?: string } = {},
+  ): Promise<JoinRoomResponse> {
     const code = cleanRoomCode(rawCode);
     const room = this.rooms.get(code);
-    if (!room) throw Object.assign(new Error('Room not found'), { statusCode: 404 });
+    if (!room) throw Object.assign(new Error('Room not found'), { statusCode: 404, code: 'not_found' });
+
+    if (!opts.forceHost && room.passwordHash) {
+      const candidate = opts.password ?? '';
+      if (!candidate.trim()) {
+        throw Object.assign(new Error('This room requires a password.'), {
+          statusCode: 401,
+          code: 'password_required',
+        });
+      }
+      const ok = await verifyPassword(candidate, room.passwordHash);
+      if (!ok) {
+        throw Object.assign(new Error('Incorrect room password.'), {
+          statusCode: 401,
+          code: 'invalid_password',
+        });
+      }
+    }
 
     const active = this.connectedCount(room);
     if (active >= room.maxMembers) throw Object.assign(new Error('This room is full'), { statusCode: 409 });
@@ -487,7 +521,7 @@ export class RoomManager {
       memberId,
       displayName,
       avatarColor: avatarColorFor(displayName),
-      isHost: forceHost || !hasHost,
+      isHost: Boolean(opts.forceHost) || !hasHost,
       connected: false,
       joinedAtMs: now,
       lastSeenMs: now,

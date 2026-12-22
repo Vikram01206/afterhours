@@ -18,6 +18,7 @@ export interface StoredRoom {
   name: string;
   description: string;
   isPublic: boolean;
+  passwordHash: string | null;
   ownerUserId: string | null;
   ownerName: string | null;
   hostMemberId: string | null;
@@ -232,6 +233,7 @@ export class SqliteRoomStore implements RoomStore {
       ['owner_user_id', 'ALTER TABLE rooms ADD COLUMN owner_user_id TEXT'],
       ['owner_name', 'ALTER TABLE rooms ADD COLUMN owner_name TEXT'],
       ['doodle_locked', 'ALTER TABLE rooms ADD COLUMN doodle_locked INTEGER NOT NULL DEFAULT 0'],
+      ['password_hash', 'ALTER TABLE rooms ADD COLUMN password_hash TEXT'],
     ];
     for (const [col, ddl] of migrations) {
       if (!existingCols.has(col)) this.db.exec(ddl);
@@ -242,14 +244,15 @@ export class SqliteRoomStore implements RoomStore {
     this.db
       .prepare(
         `INSERT INTO rooms (
-          code, name, description, is_public, owner_user_id, owner_name,
+          code, name, description, is_public, password_hash, owner_user_id, owner_name,
           host_member_id, host_only_control, doodle_locked, autoplay_enabled, crossfade_sec,
           max_members, playback_json, queue_json, created_at_ms, last_active_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(code) DO UPDATE SET
           name = excluded.name,
           description = excluded.description,
           is_public = excluded.is_public,
+          password_hash = excluded.password_hash,
           owner_user_id = excluded.owner_user_id,
           owner_name = excluded.owner_name,
           host_member_id = excluded.host_member_id,
@@ -267,6 +270,7 @@ export class SqliteRoomStore implements RoomStore {
         room.name,
         room.description,
         room.isPublic ? 1 : 0,
+        room.passwordHash,
         room.ownerUserId,
         room.ownerName,
         room.hostMemberId,
@@ -288,6 +292,7 @@ export class SqliteRoomStore implements RoomStore {
       name: String(row.name),
       description: String(row.description ?? ''),
       isPublic: row.is_public === undefined || row.is_public === null ? true : Number(row.is_public) === 1,
+      passwordHash: row.password_hash ? String(row.password_hash) : null,
       ownerUserId: row.owner_user_id ? String(row.owner_user_id) : null,
       ownerName: row.owner_name ? String(row.owner_name) : null,
       hostMemberId: row.host_member_id ? String(row.host_member_id) : null,

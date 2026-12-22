@@ -74,6 +74,7 @@ const createRoomSchema = z.object({
   name: z.string().trim().max(60).optional(),
   description: z.string().trim().max(160).optional(),
   isPublic: z.boolean().optional(),
+  password: z.string().trim().min(4).max(64),
   displayName: z.string().trim().min(1).max(32),
   hostOnlyControl: z.boolean().optional(),
   maxMembers: z.number().int().min(2).max(25).optional(),
@@ -83,6 +84,7 @@ const updateRoomSchema = z.object({
   name: z.string().trim().min(1).max(60).optional(),
   description: z.string().trim().max(160).optional(),
   isPublic: z.boolean().optional(),
+  password: z.string().trim().min(4).max(64).optional(),
   hostOnlyControl: z.boolean().optional(),
   doodleLocked: z.boolean().optional(),
   autoplayEnabled: z.boolean().optional(),
@@ -92,6 +94,7 @@ const updateRoomSchema = z.object({
 
 const joinRoomSchema = z.object({
   displayName: z.string().trim().min(1).max(32),
+  password: z.string().max(64).optional(),
 });
 
 const app = Fastify({ logger: false, bodyLimit: 1024 * 1024, trustProxy: true });
@@ -214,10 +217,15 @@ async function bootApp(): Promise<void> {
       return reply.code(429).send({ error: 'rate_limited', message: 'Too many rooms created recently.' });
     }
     const parsed = createRoomSchema.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: 'invalid_input', message: 'Please enter a valid display name.' });
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'invalid_input',
+        message: 'Enter a display name and a room password (at least 4 characters).',
+      });
+    }
     const auth = getAuthUser(req.headers.authorization);
     return reply.code(201).send(
-      rooms.createRoom({
+      await rooms.createRoom({
         ...parsed.data,
         ownerUserId: auth?.user?.id ?? null,
         ownerName: auth?.user?.displayName ?? null,
@@ -234,7 +242,7 @@ async function bootApp(): Promise<void> {
     const auth = getAuthUser(req.headers.authorization);
     const roomToken = String(req.headers['x-room-token'] ?? '').trim() || null;
     if (!rooms.canViewRoom(room, { userId: auth?.user?.id ?? null, roomToken })) {
-      return { code: room.code, isPublic: false };
+      return { code: room.code, isPublic: false, hasPassword: Boolean(room.passwordHash) };
     }
     return rooms.getRoomSummary(req.params.code);
   });
@@ -248,7 +256,7 @@ async function bootApp(): Promise<void> {
     const auth = getAuthUser(req.headers.authorization);
     const roomToken = String(req.headers['x-room-token'] ?? '').trim() || null;
     try {
-      const updated = rooms.updateRoom(req.params.code, parsed.data, { userId: auth?.user?.id ?? null, roomToken });
+      const updated = await rooms.updateRoom(req.params.code, parsed.data, { userId: auth?.user?.id ?? null, roomToken });
       return { room: updated };
     } catch (err) {
       const code = (err as { statusCode?: number }).statusCode ?? 400;
@@ -319,10 +327,14 @@ async function bootApp(): Promise<void> {
     const parsed = joinRoomSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input', message: 'Please enter a valid display name.' });
     try {
-      return rooms.joinRoom(req.params.code, parsed.data.displayName);
+      return await rooms.joinRoom(req.params.code, parsed.data.displayName, { password: parsed.data.password });
     } catch (err) {
-      const code = (err as { statusCode?: number }).statusCode ?? 400;
-      return reply.code(code).send({ error: 'join_failed', message: err instanceof Error ? err.message : 'Unable to join room.' });
+      const typed = err as { statusCode?: number; code?: string };
+      const code = typed.statusCode ?? 400;
+      return reply.code(code).send({
+        error: typed.code ?? 'join_failed',
+        message: err instanceof Error ? err.message : 'Unable to join room.',
+      });
     }
   });
 

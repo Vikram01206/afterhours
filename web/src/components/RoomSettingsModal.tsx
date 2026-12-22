@@ -29,6 +29,7 @@ export function RoomSettingsModal({
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [password, setPassword] = useState('');
   const [isPublic, setIsPublic] = useState(true);
   const [hostOnlyControl, setHostOnlyControl] = useState(false);
   const [doodleLocked, setDoodleLocked] = useState(false);
@@ -49,6 +50,7 @@ export function RoomSettingsModal({
     syncedCodeRef.current = target.code;
     setName(target.name);
     setDescription(target.description);
+    setPassword('');
     setIsPublic(target.isPublic);
     setHostOnlyControl(target.hostOnlyControl);
     setDoodleLocked(Boolean(target.doodleLocked));
@@ -67,6 +69,7 @@ export function RoomSettingsModal({
       await updateRoom(target.code, {
         name: name.trim() || target.name,
         description: description.trim(),
+        ...(password.trim() ? { password: password.trim() } : {}),
         isPublic,
         hostOnlyControl,
         doodleLocked,
@@ -164,6 +167,19 @@ export function RoomSettingsModal({
                   onChange={(e) => setDescription(e.target.value)}
                   maxLength={160}
                   placeholder="Midnight jazz, rain & rough mixes..."
+                  className="w-full rounded-xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.82)] px-3.5 py-2 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">New Room Password (Optional)</span>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  minLength={4}
+                  maxLength={64}
+                  placeholder="Leave blank to keep existing passcode"
                   className="w-full rounded-xl border border-[var(--hairline)] bg-[rgba(18,15,13,0.82)] px-3.5 py-2 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
                 />
               </label>

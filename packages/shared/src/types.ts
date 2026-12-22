@@ -131,6 +131,7 @@ export interface RoomSummary {
   name: string;
   description: string;
   isPublic: boolean;
+  hasPassword: boolean;
   ownerUserId: string | null;
   ownerName: string | null;
   hostName: string;
@@ -152,6 +153,7 @@ export interface RoomSnapshot {
   name: string;
   description: string;
   isPublic: boolean;
+  hasPassword: boolean;
   ownerUserId: string | null;
   ownerName: string | null;
   createdAtMs: number;

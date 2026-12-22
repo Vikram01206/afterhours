@@ -35,7 +35,7 @@ import { DoodleCanvas } from '../components/DoodleCanvas';
 import { HistoryPanel } from '../components/HistoryPanel';
 import { RoomSettingsModal } from '../components/RoomSettingsModal';
 import { ReactionGlyph, ReactionOverlay } from '../components/ReactionOverlay';
-import { resolveArtworkUrl } from '../config';
+import { apiUrl, resolveArtworkUrl } from '../config';
 
 type SideTab = 'queue' | 'ballot' | 'chat' | 'doodle' | 'history';
 
@@ -98,9 +98,28 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
   const [showAmbient, setShowAmbient] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [joinPromptName, setJoinPromptName] = useState(displayName || '');
+  const [joinPromptPassword, setJoinPromptPassword] = useState('');
+  const [requiresPassword, setRequiresPassword] = useState(false);
   const [joinBusy, setJoinBusy] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
+
+  // Check if direct invite room requires password
+  useEffect(() => {
+    if (storeCode && storeCode.toUpperCase() === code.toUpperCase()) return;
+    let active = true;
+    fetch(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}`))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info: { hasPassword?: boolean } | null) => {
+        if (active && info?.hasPassword) setRequiresPassword(true);
+      })
+      .catch(() => {
+        // Ignore preview error; joinRoom also enforces password check
+      });
+    return () => {
+      active = false;
+    };
+  }, [code, storeCode]);
 
   const goToMobilePage = (index: 0 | 1 | 2) => {
     setMobilePage(index);
@@ -243,8 +262,12 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
     try {
       const finalName = joinPromptName.trim() || 'Listener';
       setDisplayName(finalName);
-      await joinRoom(code, finalName);
+      await joinRoom(code, finalName, joinPromptPassword || undefined);
     } catch (err) {
+      const errCode = (err as { code?: string }).code;
+      if (errCode === 'password_required' || errCode === 'invalid_password') {
+        setRequiresPassword(true);
+      }
       setJoinError(err instanceof Error ? err.message : 'Unable to join room');
     } finally {
       setJoinBusy(false);
@@ -271,6 +294,16 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
             placeholder="Your name"
             className="mt-5 w-full rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.82)] px-4 py-2.5 text-center text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
           />
+          {requiresPassword && (
+            <input
+              type="password"
+              required
+              value={joinPromptPassword}
+              onChange={(e) => setJoinPromptPassword(e.target.value)}
+              placeholder="Room password"
+              className="mt-2.5 w-full rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.82)] px-4 py-2.5 text-center text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
+            />
+          )}
           {joinError && <p className="mt-2.5 text-xs text-red-300">{joinError}</p>}
           <button
             type="submit"

@@ -137,11 +137,11 @@ export interface RoomStoreState {
   suggestionsForTrackId: string | null;
 
   // Actions
-  createRoom: (opts: { name?: string; description?: string; isPublic?: boolean; displayName: string; hostOnlyControl?: boolean }) => Promise<string>;
-  updateRoom: (code: string, patch: { name?: string; description?: string; isPublic?: boolean; hostOnlyControl?: boolean; doodleLocked?: boolean; autoplayEnabled?: boolean; crossfadeSec?: number; maxMembers?: number }) => Promise<void>;
+  createRoom: (opts: { name?: string; description?: string; isPublic?: boolean; password: string; displayName: string; hostOnlyControl?: boolean }) => Promise<string>;
+  updateRoom: (code: string, patch: { name?: string; description?: string; isPublic?: boolean; password?: string; hostOnlyControl?: boolean; doodleLocked?: boolean; autoplayEnabled?: boolean; crossfadeSec?: number; maxMembers?: number }) => Promise<void>;
   deleteRoom: (code: string) => Promise<void>;
   clearHistory: (code: string) => Promise<void>;
-  joinRoom: (code: string, displayName: string) => Promise<string>;
+  joinRoom: (code: string, displayName: string, password?: string) => Promise<string>;
   tryResumeSession: (code: string) => boolean;
   leaveRoom: () => void;
   sendControl: (action: ControlAction) => void;
@@ -918,15 +918,17 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       get().pushToast({ title: 'History cleared', tone: 'neutral' });
     },
 
-    joinRoom: async (code, displayName) => {
+    joinRoom: async (code, displayName, password) => {
       const res = await fetchWithTimeout(apiUrl(`/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/join`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ displayName }),
+        body: JSON.stringify({ displayName, ...(password ? { password } : {}) }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message ?? `Could not join room (HTTP ${res.status})`);
+        const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+        throw Object.assign(new Error(body?.message ?? `Could not join room (HTTP ${res.status})`), {
+          code: body?.error,
+        });
       }
       const data = (await res.json()) as JoinRoomResponse;
       return adoptJoin(data, displayName);
