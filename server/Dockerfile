@@ -2,13 +2,14 @@
 FROM node:24-slim
 
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@10 --activate
+RUN npm install -g pnpm@12
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared ./packages/shared
 COPY server ./server
+COPY web/package.json ./web/package.json
 
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --filter @afterhours/server...
 RUN pnpm --filter @afterhours/shared build && pnpm --filter @afterhours/server build
 RUN mkdir -p /data && chown -R node:node /data /app
 
