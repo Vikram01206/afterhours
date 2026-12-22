@@ -205,6 +205,32 @@ function readInitialName(): string {
   }
 }
 
+async function fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs = 12_000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Server took too long to respond. Please try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function resolveRoomToken(code: string, activeToken: string | null): string | null {
+  if (activeToken) return activeToken;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as SavedSession | null;
+    if (saved?.code.toUpperCase() === code.toUpperCase()) return saved.token;
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
 function sendFrame(frame: WsClientFrame): void {
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify(frame));
@@ -631,8 +657,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       const token = get().authToken;
       if (!token) return;
       try {
-        const res = await fetch(apiUrl('/api/auth/me'), { headers: { Authorization: `Bearer ${token}` } });
-        if (!res.ok) {
+        const res = await fetchWithTimeout(apiUrl('/api/auth/me'), { headers: { Authorization: `Bearer ${token}` } });
+        if (res.status === 401 || res.status === 403) {
           try {
             localStorage.removeItem(AUTH_TOKEN_KEY);
           } catch {
@@ -641,6 +667,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           set({ authUser: null, authToken: null });
           return;
         }
+        if (!res.ok) return;
         const data = (await res.json()) as { user: AuthUser };
         set({ authUser: data.user, displayName: get().displayName || data.user.displayName });
         void get().fetchRooms();
@@ -712,9 +739,9 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       set({ lobbyLoading: true, lobbyError: null });
       try {
         const token = get().authToken;
-        const res = await fetch(apiUrl('/api/rooms'), {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
+      const res = await fetchWithTimeout(apiUrl('/api/rooms'), {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
         if (!res.ok) throw new Error('Unable to load listening rooms');
         const data = (await res.json()) as { rooms: RoomSummary[]; myRooms?: RoomSummary[] };
         set({ rooms: data.rooms, myRooms: data.myRooms ?? [], lobbyLoading: false });
@@ -773,7 +800,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
     createRoom: async (opts) => {
       const token = get().authToken;
-      const res = await fetch(apiUrl('/api/rooms'), {
+      const res = await fetchWithTimeout(apiUrl('/api/rooms'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -783,7 +810,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message ?? 'Could not create room');
+        throw new Error(body?.message ?? `Could not create room (HTTP ${res.status})`);
       }
       const data = (await res.json()) as JoinRoomResponse;
       return adoptJoin(data, opts.displayName);
@@ -791,16 +818,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
     updateRoom: async (code, patch) => {
       const { authToken, token } = get();
-      let roomToken = token;
-      if (!roomToken) {
-        try {
-          const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as SavedSession | null;
-          if (saved?.code.toUpperCase() === code.toUpperCase()) roomToken = saved.token;
-        } catch {
-          // Ignore
-        }
-      }
-      const res = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}`), {
+      const roomToken = resolveRoomToken(code, token);
+      const res = await fetchWithTimeout(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}`), {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -811,7 +830,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message ?? 'Could not update room');
+        throw new Error(body?.message ?? `Could not update room (HTTP ${res.status})`);
       }
       get().pushToast({ title: 'Room updated', subtitle: patch.name, tone: 'brass' });
       void get().fetchRooms();
@@ -819,16 +838,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
     deleteRoom: async (code) => {
       const { authToken, token } = get();
-      let roomToken = token;
-      if (!roomToken) {
-        try {
-          const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as SavedSession | null;
-          if (saved?.code.toUpperCase() === code.toUpperCase()) roomToken = saved.token;
-        } catch {
-          // Ignore
-        }
-      }
-      const res = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}`), {
+      const roomToken = resolveRoomToken(code, token);
+      const res = await fetchWithTimeout(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}`), {
         method: 'DELETE',
         headers: {
           ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
@@ -837,7 +848,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message ?? 'Could not delete room');
+        throw new Error(body?.message ?? `Could not delete room (HTTP ${res.status})`);
       }
       if (get().code?.toUpperCase() === code.toUpperCase()) {
         get().leaveRoom();
@@ -848,30 +859,31 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
     clearHistory: async (code) => {
       const { authToken, token } = get();
-      const res = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}/history`), {
+      const roomToken = resolveRoomToken(code, token);
+      const res = await fetchWithTimeout(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}/history`), {
         method: 'DELETE',
         headers: {
           ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-          ...(token ? { 'X-Room-Token': token } : {}),
+          ...(roomToken ? { 'X-Room-Token': roomToken } : {}),
         },
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message ?? 'Could not clear history');
+        throw new Error(body?.message ?? `Could not clear history (HTTP ${res.status})`);
       }
       set({ history: [] });
       get().pushToast({ title: 'History cleared', tone: 'neutral' });
     },
 
     joinRoom: async (code, displayName) => {
-      const res = await fetch(apiUrl(`/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/join`), {
+      const res = await fetchWithTimeout(apiUrl(`/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/join`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ displayName }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message ?? 'Could not join room');
+        throw new Error(body?.message ?? `Could not join room (HTTP ${res.status})`);
       }
       const data = (await res.json()) as JoinRoomResponse;
       return adoptJoin(data, displayName);

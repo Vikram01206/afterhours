@@ -11,6 +11,7 @@ import {
 } from '@phosphor-icons/react';
 import { formatTime, type UnifiedTrack } from '@afterhours/shared';
 import { useRoomStore } from '../state/useRoomStore';
+import { resolveArtworkUrl } from '../config';
 
 const SPRING = { type: 'spring' as const, stiffness: 320, damping: 28 };
 
@@ -174,7 +175,7 @@ export function BallotPanel() {
                     />
                     <div className="relative flex items-center gap-2.5">
                       <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg bg-[#241e1a]">
-                        {c.track.artworkUrl && <img src={c.track.artworkUrl} alt="" className="h-full w-full object-cover" />}
+                        {c.track.artworkUrl && <img src={resolveArtworkUrl(c.track.artworkUrl) ?? ''} alt="" className="h-full w-full object-cover" />}
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-medium text-[var(--ink-primary)]">{c.track.title}</p>

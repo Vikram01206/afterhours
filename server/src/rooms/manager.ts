@@ -70,8 +70,8 @@ const CODE_PREFIXES = ['AFT', 'VNY', 'NXT', 'MID', 'LPN', 'SLV', 'GLD', 'BRS'];
 export class RoomManager {
   private readonly rooms = new Map<string, LiveRoom>();
   private readonly frameLimiter = new RateLimiter();
-  private readonly heartbeatTimer: ReturnType<typeof setInterval>;
-  private readonly sweepTimer: ReturnType<typeof setInterval>;
+  private readonly heartbeatTimer: ReturnType<typeof setInterval> | null;
+  private readonly sweepTimer: ReturnType<typeof setInterval> | null;
 
   constructor(
     private readonly store: RoomStore,
@@ -105,26 +105,32 @@ export class RoomManager {
       });
     }
 
-    // Periodic state heartbeat heals dropped frames and keeps clocks honest
-    this.heartbeatTimer = setInterval(() => {
-      const now = Date.now();
-      for (const room of this.rooms.values()) {
-        if (this.connectedCount(room) === 0) continue;
-        if (room.playback.isPlaying) {
-          this.sendState(room, now);
+    // Periodic timers only run on persistent servers (never pin serverless event loop)
+    if (!process.env.VERCEL) {
+      this.heartbeatTimer = setInterval(() => {
+        const now = Date.now();
+        for (const room of this.rooms.values()) {
+          if (this.connectedCount(room) === 0) continue;
+          if (room.playback.isPlaying) {
+            this.sendState(room, now);
+          }
         }
-      }
-    }, 5000);
+      }, 5000);
+      this.heartbeatTimer.unref?.();
 
-    // Cleanup sweep for expired inactive rooms (>24h idle)
-    this.sweepTimer = setInterval(() => {
-      void this.sweepExpiredRooms();
-    }, 15 * 60_000);
+      this.sweepTimer = setInterval(() => {
+        void this.sweepExpiredRooms();
+      }, 15 * 60_000);
+      this.sweepTimer.unref?.();
+    } else {
+      this.heartbeatTimer = null;
+      this.sweepTimer = null;
+    }
   }
 
   dispose(): void {
-    clearInterval(this.heartbeatTimer);
-    clearInterval(this.sweepTimer);
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
     for (const room of this.rooms.values()) {
       if (room.ballotLockTimer) clearTimeout(room.ballotLockTimer);
       if (room.trackEndTimer) clearTimeout(room.trackEndTimer);
