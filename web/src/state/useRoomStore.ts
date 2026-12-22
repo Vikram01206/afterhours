@@ -99,6 +99,8 @@ export interface RoomStoreState {
   ballot: BallotState;
   messages: ChatMessage[];
   typingNames: Record<string, string>;
+  unreadChatCount: number;
+  chatVisible: boolean;
   doodles: DoodleStroke[];
   doodleDrawingNames: Record<string, string>;
   floatingDoodles: DoodleStroke[];
@@ -161,6 +163,8 @@ export interface RoomStoreState {
   voteSkip: () => void;
   sendChat: (text: string, replyToId?: string | null) => void;
   sendTyping: (isTyping: boolean) => void;
+  setChatVisible: (visible: boolean) => void;
+  clearUnreadChat: () => void;
   sendReaction: (symbol: string) => void;
   sendDoodleStroke: (stroke: Omit<DoodleStroke, 'memberId' | 'displayName' | 'createdAtMs'>) => void;
   sendDoodleDrawing: (isDrawing: boolean) => void;
@@ -488,7 +492,13 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         set((s) => {
           const nextTyping = { ...s.typingNames };
           delete nextTyping[frame.message.memberId];
-          return { messages: [...s.messages, frame.message].slice(-SYNC_CONSTANTS.MAX_CHAT_HISTORY), typingNames: nextTyping };
+          const fromOther = frame.message.memberId !== s.you?.memberId;
+          const nextUnread = fromOther && !s.chatVisible ? s.unreadChatCount + 1 : 0;
+          return {
+            messages: [...s.messages, frame.message].slice(-SYNC_CONSTANTS.MAX_CHAT_HISTORY),
+            typingNames: nextTyping,
+            unreadChatCount: s.chatVisible ? 0 : nextUnread,
+          };
         });
         return;
       }
@@ -678,6 +688,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       queue: data.room.queue,
       ballot: data.room.ballot,
       messages: data.room.messages,
+      unreadChatCount: 0,
+      chatVisible: false,
       doodles: data.room.doodles,
       lyricPins: data.room.lyricPins,
       uploads: data.room.uploads,
@@ -830,6 +842,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     ballot: EMPTY_BALLOT,
     messages: [],
     typingNames: {},
+    unreadChatCount: 0,
+    chatVisible: false,
     doodles: [],
     doodleDrawingNames: {},
     floatingDoodles: [],
@@ -1039,6 +1053,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         ballot: EMPTY_BALLOT,
         messages: [],
         typingNames: {},
+        unreadChatCount: 0,
+        chatVisible: false,
         doodles: [],
         doodleDrawingNames: {},
         floatingDoodles: [],
@@ -1126,6 +1142,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     voteSkip: () => sendFrame({ type: 'vote.skip' }),
     sendChat: (text, replyToId) => sendFrame({ type: 'chat.send', text, replyToId }),
     sendTyping: (isTyping) => sendFrame({ type: 'chat.typing', isTyping }),
+    setChatVisible: (visible) => set((s) => ({ chatVisible: visible, unreadChatCount: visible ? 0 : s.unreadChatCount })),
+    clearUnreadChat: () => set({ unreadChatCount: 0 }),
     sendReaction: (symbol) => sendFrame({ type: 'reaction', symbol }),
     sendDoodleStroke: (stroke) => sendFrame({ type: 'doodle.stroke', stroke }),
     sendDoodleDrawing: (isDrawing) => sendFrame({ type: 'doodle.drawing', isDrawing }),

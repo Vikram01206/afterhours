@@ -84,8 +84,11 @@ export function ChatPanel() {
       </div>
 
       {typingList.length > 0 && (
-        <p className="text-[11px] italic text-[var(--ink-muted)]">
-          {typingList.slice(0, 2).join(', ')} {typingList.length > 1 ? 'are' : 'is'} writing...
+        <p className="flex items-center gap-1.5 text-[11px] italic text-emerald-300/90">
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399] animate-pulse" />
+          <span>
+            {typingList.slice(0, 2).join(', ')} {typingList.length > 1 ? 'are' : 'is'} writing...
+          </span>
         </p>
       )}
 

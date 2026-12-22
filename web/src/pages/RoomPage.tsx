@@ -54,6 +54,9 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
   const hostOnlyControl = useRoomStore((s) => s.hostOnlyControl);
   const doodleLocked = useRoomStore((s) => s.doodleLocked);
   const doodleDrawingNames = useRoomStore((s) => s.doodleDrawingNames);
+  const typingNames = useRoomStore((s) => s.typingNames);
+  const unreadChatCount = useRoomStore((s) => s.unreadChatCount);
+  const setChatVisible = useRoomStore((s) => s.setChatVisible);
   const crossfadeSec = useRoomStore((s) => s.crossfadeSec);
   const playback = useRoomStore((s) => s.playback);
   const upcomingCount = useRoomStore((s) => Math.max(0, s.queue.items.length - Math.max(0, s.queue.index + 1)));
@@ -156,6 +159,20 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
       tryResumeSession(code);
     }
   }, [code, storeCode, tryResumeSession]);
+
+  // Keep unread chat counter in sync with active view (desktop Chat tab or mobile Lounge->Chat)
+  useEffect(() => {
+    const updateChatVisibility = () => {
+      const visible = tab === 'chat' && (window.innerWidth >= 1024 || mobilePage === 2);
+      setChatVisible(visible);
+    };
+    updateChatVisibility();
+    window.addEventListener('resize', updateChatVisibility);
+    return () => {
+      window.removeEventListener('resize', updateChatVisibility);
+      setChatVisible(false);
+    };
+  }, [tab, mobilePage, setChatVisible]);
 
   // Complete Apple Music / BitChord-grade keyboard shortcuts
   useEffect(() => {
@@ -330,7 +347,16 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
   const track = playback.track;
   const connectedMembers = members.filter((m) => m.connected);
   const someoneDrawing = !doodleLocked && Object.keys(doodleDrawingNames).length > 0;
+  const someoneTyping = Object.keys(typingNames).length > 0;
+  const chatAlert = someoneTyping || unreadChatCount > 0;
   const drawingTooltip = someoneDrawing ? `${Object.values(doodleDrawingNames).join(', ')} drawing in Doodle Space` : undefined;
+  const chatTooltip = someoneTyping
+    ? `${Object.values(typingNames).join(', ')} writing in Chat`
+    : unreadChatCount > 0
+      ? `${unreadChatCount} new chat message${unreadChatCount > 1 ? 's' : ''}`
+      : undefined;
+  const loungePulse = someoneDrawing || chatAlert;
+  const loungeTooltip = [drawingTooltip, chatTooltip].filter(Boolean).join(' · ') || undefined;
   const locked = hostOnlyControl && !you?.isHost;
   const effectivePlayhead = scrubPreview ?? playheadSec;
   const maxDur = durationSec > 0 ? durationSec : track?.durationSec ?? 0;
@@ -539,14 +565,14 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
               [
                 { index: 0 as const, label: 'Vinyl', icon: VinylRecord },
                 { index: 1 as const, label: 'Lyrics', icon: MusicNotesSimple },
-                { index: 2 as const, label: 'Lounge', icon: Queue, badge: upcomingCount + ballotCount, pulseGreen: someoneDrawing },
+                { index: 2 as const, label: 'Lounge', icon: Queue, badge: upcomingCount + ballotCount + unreadChatCount, pulseGreen: loungePulse },
               ]
             ).map(({ index, label, icon: Icon, badge, pulseGreen }) => (
               <button
                 key={label}
                 type="button"
                 onClick={() => goToMobilePage(index)}
-                title={pulseGreen ? drawingTooltip : undefined}
+                title={pulseGreen ? loungeTooltip : undefined}
                 className={`relative flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[11px] font-medium transition-colors ${
                   mobilePage === index ? 'text-[var(--brass)]' : 'text-[var(--ink-secondary)]'
                 }`}
@@ -677,16 +703,16 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
                   [
                     { id: 'queue', label: 'Queue', icon: Queue, badge: upcomingCount },
                     { id: 'ballot', label: 'Vote', icon: ListChecks, badge: ballotCount },
-                    { id: 'chat', label: 'Chat', icon: ChatCircleText },
-                    { id: 'doodle', label: 'Draw', icon: PencilLine, pulseGreen: someoneDrawing },
+                    { id: 'chat', label: 'Chat', icon: ChatCircleText, badge: unreadChatCount > 0 ? unreadChatCount : undefined, pulseGreen: chatAlert, tooltip: chatTooltip },
+                    { id: 'doodle', label: 'Draw', icon: PencilLine, pulseGreen: someoneDrawing, tooltip: drawingTooltip },
                     { id: 'history', label: 'Log', icon: ClockCounterClockwise },
-                  ] as { id: SideTab; label: string; icon: typeof Queue; badge?: number; pulseGreen?: boolean }[]
-                ).map(({ id, label, icon: Icon, badge, pulseGreen }) => (
+                  ] as { id: SideTab; label: string; icon: typeof Queue; badge?: number; pulseGreen?: boolean; tooltip?: string }[]
+                ).map(({ id, label, icon: Icon, badge, pulseGreen, tooltip }) => (
                   <button
                     key={id}
                     type="button"
                     onClick={() => setTab(id)}
-                    title={pulseGreen ? drawingTooltip : undefined}
+                    title={pulseGreen ? tooltip : undefined}
                     className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full py-1 text-[9px] transition-colors sm:flex-row sm:gap-1 sm:py-1.5 sm:text-[11px] ${
                       tab === id ? 'text-[var(--brass)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                     }`}
