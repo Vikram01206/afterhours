@@ -51,6 +51,7 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
   const members = useRoomStore((s) => s.members);
   const hostOnlyControl = useRoomStore((s) => s.hostOnlyControl);
   const doodleLocked = useRoomStore((s) => s.doodleLocked);
+  const doodleDrawingNames = useRoomStore((s) => s.doodleDrawingNames);
   const crossfadeSec = useRoomStore((s) => s.crossfadeSec);
   const playback = useRoomStore((s) => s.playback);
   const upcomingCount = useRoomStore((s) => Math.max(0, s.queue.items.length - Math.max(0, s.queue.index + 1)));
@@ -326,6 +327,8 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
 
   const track = playback.track;
   const connectedMembers = members.filter((m) => m.connected);
+  const someoneDrawing = !doodleLocked && Object.keys(doodleDrawingNames).length > 0;
+  const drawingTooltip = someoneDrawing ? `${Object.values(doodleDrawingNames).join(', ')} drawing in Doodle Space` : undefined;
   const locked = hostOnlyControl && !you?.isHost;
   const effectivePlayhead = scrubPreview ?? playheadSec;
   const maxDur = durationSec > 0 ? durationSec : track?.durationSec ?? 0;
@@ -534,13 +537,14 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
               [
                 { index: 0 as const, label: 'Vinyl', icon: VinylRecord },
                 { index: 1 as const, label: 'Lyrics', icon: MusicNotesSimple },
-                { index: 2 as const, label: 'Lounge', icon: Queue, badge: upcomingCount + ballotCount },
+                { index: 2 as const, label: 'Lounge', icon: Queue, badge: upcomingCount + ballotCount, pulseGreen: someoneDrawing },
               ]
-            ).map(({ index, label, icon: Icon, badge }) => (
+            ).map(({ index, label, icon: Icon, badge, pulseGreen }) => (
               <button
                 key={label}
                 type="button"
                 onClick={() => goToMobilePage(index)}
+                title={pulseGreen ? drawingTooltip : undefined}
                 className={`relative flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[11px] font-medium transition-colors ${
                   mobilePage === index ? 'text-[var(--brass)]' : 'text-[var(--ink-secondary)]'
                 }`}
@@ -554,6 +558,12 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
                 )}
                 <Icon size={13} weight="light" className="relative z-10 shrink-0" />
                 <span className="relative z-10">{label}</span>
+                {pulseGreen && (
+                  <span
+                    aria-label="Someone is drawing"
+                    className="relative z-10 h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse"
+                  />
+                )}
                 {badge && badge > 0 ? (
                   <span className="font-mono-num relative z-10 rounded-full bg-[rgba(212,180,117,0.2)] px-1.5 text-[9px] text-[var(--brass)]">
                     {badge}
@@ -666,14 +676,15 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
                     { id: 'queue', label: 'Queue', icon: Queue, badge: upcomingCount },
                     { id: 'ballot', label: 'Vote', icon: ListChecks, badge: ballotCount },
                     { id: 'chat', label: 'Chat', icon: ChatCircleText },
-                    { id: 'doodle', label: 'Draw', icon: PencilLine },
+                    { id: 'doodle', label: 'Draw', icon: PencilLine, pulseGreen: someoneDrawing },
                     { id: 'history', label: 'Log', icon: ClockCounterClockwise },
-                  ] as { id: SideTab; label: string; icon: typeof Queue; badge?: number }[]
-                ).map(({ id, label, icon: Icon, badge }) => (
+                  ] as { id: SideTab; label: string; icon: typeof Queue; badge?: number; pulseGreen?: boolean }[]
+                ).map(({ id, label, icon: Icon, badge, pulseGreen }) => (
                   <button
                     key={id}
                     type="button"
                     onClick={() => setTab(id)}
+                    title={pulseGreen ? drawingTooltip : undefined}
                     className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full py-1 text-[9px] transition-colors sm:flex-row sm:gap-1 sm:py-1.5 sm:text-[11px] ${
                       tab === id ? 'text-[var(--brass)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                     }`}
@@ -687,6 +698,12 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
                     )}
                     <Icon size={12} weight="light" className="relative z-10 shrink-0" />
                     <span className="relative z-10 lg:hidden xl:inline">{label}</span>
+                    {pulseGreen && (
+                      <span
+                        aria-label="Someone is drawing in Doodle Space"
+                        className="absolute right-1.5 top-1 z-20 h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse sm:static"
+                      />
+                    )}
                     {badge && badge > 0 ? (
                       <motion.span
                         key={`${id}-${badge}`}

@@ -225,6 +225,7 @@ export type WsClientFrame =
   | { type: 'chat.typing'; isTyping: boolean }
   | { type: 'reaction'; symbol: string }
   | { type: 'doodle.stroke'; stroke: Omit<DoodleStroke, 'memberId' | 'displayName' | 'createdAtMs'> }
+  | { type: 'doodle.drawing'; isDrawing: boolean }
   | { type: 'doodle.undo'; strokeId?: string }
   | { type: 'doodle.clear' }
   | { type: 'lyric.pin'; trackId: string; lineTimeMs: number; text: string };
@@ -246,6 +247,7 @@ export type WsServerFrame =
   | { type: 'doodle.patch'; op: 'stroke'; stroke: DoodleStroke }
   | { type: 'doodle.patch'; op: 'undo'; strokeId: string }
   | { type: 'doodle.patch'; op: 'clear' }
+  | { type: 'doodle.drawing'; memberId: string; displayName: string; isDrawing: boolean }
   | { type: 'lyric.pins'; trackId: string; pins: LyricPin[] }
   | { type: 'activity'; entry: RoomActivity }
   | { type: 'error'; error: string; message: string }

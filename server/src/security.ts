@@ -221,6 +221,7 @@ export const wsClientFrameSchema = z.union([
       floating: z.boolean().optional(),
     }),
   }),
+  z.object({ type: z.literal('doodle.drawing'), isDrawing: z.boolean() }),
   z.object({ type: z.literal('doodle.undo'), strokeId: z.string().max(80).optional() }),
   z.object({ type: z.literal('doodle.clear') }),
   z.object({

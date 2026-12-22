@@ -613,6 +613,16 @@ export class RoomManager {
         }
       }
       this.broadcastMembers(room);
+      this.broadcast(
+        room,
+        {
+          type: 'doodle.drawing',
+          memberId: session.member.memberId,
+          displayName: session.member.displayName,
+          isDrawing: false,
+        },
+        session.member.memberId,
+      );
       this.broadcastBallot(room);
       this.persistRoom(room);
     });
@@ -983,6 +993,20 @@ export class RoomManager {
           this.store.saveDoodle(room.code, stroke, SYNC_CONSTANTS.MAX_DOODLE_STROKES);
         }
         this.broadcast(room, { type: 'doodle.patch', op: 'stroke', stroke });
+        return;
+      }
+      case 'doodle.drawing': {
+        if (room.doodleLocked) return;
+        this.broadcast(
+          room,
+          {
+            type: 'doodle.drawing',
+            memberId: session.member.memberId,
+            displayName: session.member.displayName,
+            isDrawing: Boolean(frame.isDrawing),
+          },
+          session.member.memberId,
+        );
         return;
       }
       case 'doodle.undo': {

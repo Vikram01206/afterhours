@@ -48,6 +48,8 @@ export function DoodleCanvas() {
   const doodles = useRoomStore((s) => s.doodles);
   const floatingDoodles = useRoomStore((s) => s.floatingDoodles);
   const sendDoodleStroke = useRoomStore((s) => s.sendDoodleStroke);
+  const sendDoodleDrawing = useRoomStore((s) => s.sendDoodleDrawing);
+  const doodleDrawingNames = useRoomStore((s) => s.doodleDrawingNames);
   const undoDoodle = useRoomStore((s) => s.undoDoodle);
   const clearDoodle = useRoomStore((s) => s.clearDoodle);
   const sendControl = useRoomStore((s) => s.sendControl);
@@ -58,6 +60,7 @@ export function DoodleCanvas() {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef<DoodlePoint[] | null>(null);
+  const lastDrawSignalRef = useRef(0);
   const [color, setColor] = useState<string>(DOODLE_PALETTE[1]);
   const [brushSize, setBrushSize] = useState(0.008);
   const [floatingMode, setFloatingMode] = useState(false);
@@ -134,10 +137,17 @@ export function DoodleCanvas() {
     if (doodleLocked) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     drawingRef.current = [toNormalized(e)];
+    lastDrawSignalRef.current = Date.now();
+    sendDoodleDrawing(true);
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (doodleLocked || !drawingRef.current) return;
+    const now = Date.now();
+    if (now - lastDrawSignalRef.current > 900) {
+      lastDrawSignalRef.current = now;
+      sendDoodleDrawing(true);
+    }
     const pt = toNormalized(e);
     const last = drawingRef.current[drawingRef.current.length - 1]!;
     if (Math.hypot(pt.x - last.x, pt.y - last.y) < 0.005) return;
@@ -167,6 +177,7 @@ export function DoodleCanvas() {
   const finishStroke = () => {
     const pts = drawingRef.current;
     drawingRef.current = null;
+    sendDoodleDrawing(false);
     if (!pts || !pts.length) return;
     const id = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `s-${Date.now()}-${Math.random()}`;
     sendDoodleStroke({
@@ -199,7 +210,15 @@ export function DoodleCanvas() {
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">Shared Doodle Space</p>
+          <div className="flex items-center gap-2">
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">Shared Doodle Space</p>
+            {Object.values(doodleDrawingNames).length > 0 && !doodleLocked && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399] animate-pulse" />
+                {Object.values(doodleDrawingNames)[0]} drawing
+              </span>
+            )}
+          </div>
           <p className="truncate text-xs text-[var(--ink-secondary)]">
             {doodleLocked
               ? 'Locked — canvas protected from erasing'

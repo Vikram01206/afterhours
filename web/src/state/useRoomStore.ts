@@ -99,6 +99,7 @@ export interface RoomStoreState {
   messages: ChatMessage[];
   typingNames: Record<string, string>;
   doodles: DoodleStroke[];
+  doodleDrawingNames: Record<string, string>;
   floatingDoodles: DoodleStroke[];
   lyricPins: LyricPin[];
   uploads: UnifiedTrack[];
@@ -135,6 +136,7 @@ export interface RoomStoreState {
   suggestions: UnifiedTrack[];
   suggestionsLoading: boolean;
   suggestionsForTrackId: string | null;
+  suggestionsPage: number;
 
   // Actions
   createRoom: (opts: { name?: string; description?: string; isPublic?: boolean; password: string; displayName: string; hostOnlyControl?: boolean }) => Promise<string>;
@@ -160,12 +162,14 @@ export interface RoomStoreState {
   sendTyping: (isTyping: boolean) => void;
   sendReaction: (symbol: string) => void;
   sendDoodleStroke: (stroke: Omit<DoodleStroke, 'memberId' | 'displayName' | 'createdAtMs'>) => void;
+  sendDoodleDrawing: (isDrawing: boolean) => void;
   undoDoodle: () => void;
   clearDoodle: () => void;
   pinLyric: (lineTimeMs: number, text: string) => void;
   uploadAudio: (file: File) => Promise<UnifiedTrack>;
   searchTracks: (query: string) => Promise<UnifiedTrack[]>;
   fetchSuggestions: (track: UnifiedTrack) => Promise<void>;
+  refreshSuggestions: () => Promise<void>;
   fetchLyricsFor: (track: UnifiedTrack, preferredSource?: string | null) => Promise<void>;
   clearError: () => void;
 }
@@ -181,6 +185,7 @@ let lastFetchedLyricsTrackId: string | null = null;
 let lastFetchedSuggestionsTrackId: string | null = null;
 let pendingAnchorKey: string | null = null;
 const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const drawingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const transientTimers = new Set<ReturnType<typeof setTimeout>>();
 
 function scheduleTransient(fn: () => void, ms: number): void {
@@ -194,6 +199,8 @@ function scheduleTransient(fn: () => void, ms: number): void {
 function clearTransientTimers(): void {
   for (const t of typingTimers.values()) clearTimeout(t);
   typingTimers.clear();
+  for (const t of drawingTimers.values()) clearTimeout(t);
+  drawingTimers.clear();
   for (const t of transientTimers) clearTimeout(t);
   transientTimers.clear();
 }
@@ -520,6 +527,30 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         }, 2500);
         return;
       }
+      case 'doodle.drawing': {
+        const existing = drawingTimers.get(frame.memberId);
+        if (existing) clearTimeout(existing);
+        if (frame.isDrawing) {
+          set((s) => ({ doodleDrawingNames: { ...s.doodleDrawingNames, [frame.memberId]: frame.displayName } }));
+          drawingTimers.set(
+            frame.memberId,
+            setTimeout(() => {
+              set((s) => {
+                const next = { ...s.doodleDrawingNames };
+                delete next[frame.memberId];
+                return { doodleDrawingNames: next };
+              });
+            }, 3500),
+          );
+        } else {
+          set((s) => {
+            const next = { ...s.doodleDrawingNames };
+            delete next[frame.memberId];
+            return { doodleDrawingNames: next };
+          });
+        }
+        return;
+      }
       case 'doodle.patch': {
         if (frame.op === 'stroke') {
           if (frame.stroke.floating) {
@@ -796,6 +827,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     messages: [],
     typingNames: {},
     doodles: [],
+    doodleDrawingNames: {},
     floatingDoodles: [],
     lyricPins: [],
     uploads: [],
@@ -828,6 +860,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     suggestions: [],
     suggestionsLoading: false,
     suggestionsForTrackId: null,
+    suggestionsPage: 0,
 
     createRoom: async (opts) => {
       const token = get().authToken;
@@ -990,6 +1023,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         suggestions: [],
         suggestionsLoading: false,
         suggestionsForTrackId: null,
+        suggestionsPage: 0,
         token: null,
         you: null,
         members: [],
@@ -999,6 +1033,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         messages: [],
         typingNames: {},
         doodles: [],
+        doodleDrawingNames: {},
         floatingDoodles: [],
         lyricPins: [],
         uploads: [],
@@ -1086,6 +1121,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     sendTyping: (isTyping) => sendFrame({ type: 'chat.typing', isTyping }),
     sendReaction: (symbol) => sendFrame({ type: 'reaction', symbol }),
     sendDoodleStroke: (stroke) => sendFrame({ type: 'doodle.stroke', stroke }),
+    sendDoodleDrawing: (isDrawing) => sendFrame({ type: 'doodle.drawing', isDrawing }),
     undoDoodle: () => sendFrame({ type: 'doodle.undo' }),
     clearDoodle: () => sendFrame({ type: 'doodle.clear' }),
     pinLyric: (lineTimeMs, text) => {
@@ -1125,18 +1161,68 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
     fetchSuggestions: async (track) => {
       if (track.source !== 'youtube' && track.source !== 'addon') return;
-      set({ suggestionsLoading: true, suggestionsForTrackId: track.id });
+      set({ suggestionsLoading: true, suggestionsForTrackId: track.id, suggestionsPage: 0 });
       try {
         const res = await fetch(apiUrl(`/api/related/${track.source}/${encodeURIComponent(track.sourceTrackId)}`));
         if (!res.ok) throw new Error('Suggestions unavailable');
         const data = (await res.json()) as { tracks: UnifiedTrack[] };
         if (get().suggestionsForTrackId === track.id) {
-          set({ suggestions: data.tracks ?? [], suggestionsLoading: false });
+          set({ suggestions: data.tracks ?? [], suggestionsLoading: false, suggestionsPage: 0 });
         }
       } catch {
         if (get().suggestionsForTrackId === track.id) {
           set({ suggestionsLoading: false });
         }
+      }
+    },
+
+    refreshSuggestions: async () => {
+      const state = get();
+      const { suggestions, suggestionsPage, playback, history, queue } = state;
+      const queuedIds = new Set([
+        ...(playback.track ? [playback.track.id] : []),
+        ...queue.items.slice(Math.max(0, queue.index + 1)).map((t) => t.id),
+      ]);
+      const filtered = suggestions.filter((t) => !queuedIds.has(t.id));
+      const pageSize = 5;
+
+      if ((suggestionsPage + 1) * pageSize < filtered.length) {
+        set({ suggestionsPage: suggestionsPage + 1 });
+        return;
+      }
+
+      const candidateSeed =
+        filtered.find((t) => (t.source === 'youtube' || t.source === 'addon') && t.id !== state.suggestionsForTrackId) ??
+        (playback.track && (playback.track.source === 'youtube' || playback.track.source === 'addon') ? playback.track : null) ??
+        history.map((h) => h.track).find((t) => t.source === 'youtube' || t.source === 'addon') ??
+        queue.items.find((t) => t.source === 'youtube' || t.source === 'addon') ??
+        null;
+
+      if (!candidateSeed || (candidateSeed.source !== 'youtube' && candidateSeed.source !== 'addon')) {
+        set({ suggestionsPage: 0 });
+        return;
+      }
+
+      set({ suggestionsLoading: true });
+      try {
+        const res = await fetch(
+          apiUrl(`/api/related/${candidateSeed.source}/${encodeURIComponent(candidateSeed.sourceTrackId)}`),
+        );
+        if (!res.ok) throw new Error('Suggestions unavailable');
+        const data = (await res.json()) as { tracks: UnifiedTrack[] };
+        const incoming = data.tracks ?? [];
+        if (incoming.length > 0) {
+          set({
+            suggestions: incoming,
+            suggestionsForTrackId: candidateSeed.id,
+            suggestionsPage: 0,
+            suggestionsLoading: false,
+          });
+        } else {
+          set({ suggestionsPage: 0, suggestionsLoading: false });
+        }
+      } catch {
+        set({ suggestionsPage: 0, suggestionsLoading: false });
       }
     },
 

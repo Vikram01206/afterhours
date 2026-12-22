@@ -2,12 +2,14 @@ import { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowDown,
+  ArrowsClockwise,
   ArrowUp,
   Check,
   ListChecks,
   MagnifyingGlass,
   Play,
   Plus,
+  Sparkle,
   SpinnerGap,
   UploadSimple,
   X,
@@ -24,6 +26,9 @@ export function QueuePanel() {
   const playbackTrack = useRoomStore((s) => s.playback.track);
   const suggestions = useRoomStore((s) => s.suggestions);
   const suggestionsLoading = useRoomStore((s) => s.suggestionsLoading);
+  const suggestionsPage = useRoomStore((s) => s.suggestionsPage);
+  const refreshSuggestions = useRoomStore((s) => s.refreshSuggestions);
+  const history = useRoomStore((s) => s.history);
   const hostOnlyControl = useRoomStore((s) => s.hostOnlyControl);
   const isHost = useRoomStore((s) => s.you?.isHost ?? false);
   const sendControl = useRoomStore((s) => s.sendControl);
@@ -105,7 +110,16 @@ export function QueuePanel() {
     ...(playbackTrack ? [playbackTrack.id] : []),
     ...upcoming.map((u) => u.track.id),
   ]);
-  const filteredSuggestions = suggestions.filter((t) => !queuedIds.has(t.id)).slice(0, 6);
+  const allEligibleSuggestions = suggestions.filter((t) => !queuedIds.has(t.id));
+  const pageSize = 5;
+  const startIdx = allEligibleSuggestions.length > 0 ? (suggestionsPage * pageSize) % allEligibleSuggestions.length : 0;
+  const filteredSuggestions = allEligibleSuggestions.slice(startIdx, startIdx + pageSize);
+  const canSuggest = Boolean(
+    (playbackTrack && (playbackTrack.source === 'youtube' || playbackTrack.source === 'addon')) ||
+      allEligibleSuggestions.length > 0 ||
+      history.some((h) => h.track.source === 'youtube' || h.track.source === 'addon') ||
+      queue.items.some((t) => t.source === 'youtube' || t.source === 'addon'),
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -361,18 +375,36 @@ export function QueuePanel() {
           )}
         </section>
 
-        {/* Non-Autoplaying Suggestions (user picks if & when to queue or play) */}
-        {(suggestionsLoading || filteredSuggestions.length > 0) && (
+        {/* Non-Autoplaying Suggestions + Refreshable Suggest Button */}
+        {(canSuggest || suggestionsLoading || filteredSuggestions.length > 0) && (
           <section className="space-y-1.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <p className="text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">
                 Suggested Next
               </p>
-              <span className="text-[10px] text-[var(--ink-muted)]">Tap + to queue</span>
+              <motion.button
+                whileTap={{ scale: 0.94 }}
+                type="button"
+                disabled={suggestionsLoading}
+                onClick={() => void refreshSuggestions()}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] px-2.5 py-1 text-[10px] font-medium text-[var(--brass)] transition hover:bg-[var(--brass)] hover:text-[#181411] disabled:opacity-50"
+                title="Suggest similar tracks (click again to refresh)"
+              >
+                {filteredSuggestions.length > 0 ? (
+                  <ArrowsClockwise size={11} weight="bold" className={suggestionsLoading ? 'animate-spin' : ''} />
+                ) : (
+                  <Sparkle size={11} weight="fill" />
+                )}
+                <span>{suggestionsLoading ? 'Finding...' : filteredSuggestions.length > 0 ? 'Refresh' : 'Suggest'}</span>
+              </motion.button>
             </div>
             {suggestionsLoading && filteredSuggestions.length === 0 ? (
               <p className="rounded-xl border border-[var(--hairline)] px-3 py-2.5 text-center text-[11px] text-[var(--ink-muted)]">
-                Finding related tracks...
+                Finding similar songs...
+              </p>
+            ) : filteredSuggestions.length === 0 ? (
+              <p className="rounded-xl border border-[var(--hairline)] px-3 py-2.5 text-center text-[11px] text-[var(--ink-muted)]">
+                Tap Suggest to browse similar songs without auto-playing.
               </p>
             ) : (
               <div className="divide-y divide-[var(--hairline)]">
