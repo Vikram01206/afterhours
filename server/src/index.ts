@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createWriteStream, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -82,11 +83,19 @@ const joinRoomSchema = z.object({
 });
 
 const app = Fastify({ logger: false, bodyLimit: 1024 * 1024, trustProxy: true });
-let initialized = false;
+let initPromise: Promise<void> | null = null;
 
-async function initApp() {
-  if (initialized) return app;
-  initialized = true;
+function initApp(): Promise<void> {
+  if (!initPromise) {
+    initPromise = bootApp().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
+}
+
+async function bootApp(): Promise<void> {
 
   const store = new SqliteRoomStore(DB_PATH);
   const storage = new LocalDiskStorage(UPLOAD_ROOT);
@@ -638,16 +647,27 @@ async function initApp() {
   } else {
     await app.ready();
   }
-  return app;
 }
 
-if (process.env.VERCEL) {
-  await initApp();
-} else {
+if (!process.env.VERCEL) {
   initApp().catch((err) => {
     console.error('Failed to start Afterhours server:', err);
     process.exit(1);
   });
 }
 
-export default app;
+export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  try {
+    await initApp();
+    app.server.emit('request', req, res);
+  } catch (err) {
+    res.statusCode = 500;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(
+      JSON.stringify({
+        error: 'server_init_failed',
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  }
+}
