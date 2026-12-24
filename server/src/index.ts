@@ -368,7 +368,7 @@ async function bootApp(): Promise<void> {
   });
 
   const asStreamableSource = (s: string): Exclude<TrackSource, 'upload'> | null =>
-    s === 'youtube' || s === 'addon' || s === 'audius' || s === 'itunes' ? s : null;
+    s === 'youtube' || s === 'addon' || s === 'audius' || s === 'itunes' || s === 'archive' ? s : null;
 
   app.get<{ Params: { source: string; id: string }; Querystring: { title?: string; artist?: string } }>('/api/related/:source/:id', async (req, reply) => {
     if (!limiter.allow(`related:${req.ip}`, 30, 60_000)) {

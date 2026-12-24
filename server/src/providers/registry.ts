@@ -1,5 +1,6 @@
 import type { TrackSource, UnifiedTrack } from '@afterhours/shared';
 import { AddonProvider, loadAddonsFromEnv } from './addon.js';
+import { ArchiveProvider } from './archive.js';
 import { AudiusProvider } from './audius.js';
 import { InnerTubeProvider } from './innertube.js';
 import { ItunesProvider } from './itunes.js';
@@ -35,6 +36,7 @@ function normalizeMatchText(value: string): string {
 
 export class ProviderRegistry {
   readonly audius = new AudiusProvider();
+  readonly archive = new ArchiveProvider();
   readonly itunes = new ItunesProvider();
   readonly youtube = new InnerTubeProvider();
   readonly addon = new AddonProvider(loadAddonsFromEnv());
@@ -43,9 +45,10 @@ export class ProviderRegistry {
   private listSearchProviders(): StreamProvider[] {
     const list: StreamProvider[] = [];
     if (this.addon.enabled) list.push(this.addon);
-    // Prioritize official bot-free open music APIs on Railway (iTunes commercial + Audius full tracks)
-    list.push(this.itunes, this.audius);
+    // Prioritize full-length open catalogs (Audius + Internet Archive) ahead of 30s iTunes previews
+    list.push(this.audius, this.archive);
     if (INCLUDE_YOUTUBE_SEARCH) list.push(this.youtube);
+    list.push(this.itunes);
     return list;
   }
 
@@ -74,12 +77,14 @@ export class ProviderRegistry {
 
   private async searchOpenApis(query: string, signal?: AbortSignal): Promise<UnifiedTrack[]> {
     const settled = await Promise.allSettled([
-      this.itunes.search(query, signal),
       this.audius.search(query, signal),
+      this.archive.search(query, signal),
+      this.itunes.search(query, signal),
     ]);
-    const itunesTracks = settled[0].status === 'fulfilled' ? settled[0].value : [];
-    const audiusTracks = settled[1].status === 'fulfilled' ? settled[1].value : [];
-    return [...itunesTracks, ...audiusTracks];
+    const audiusTracks = settled[0].status === 'fulfilled' ? settled[0].value : [];
+    const archiveTracks = settled[1].status === 'fulfilled' ? settled[1].value : [];
+    const itunesTracks = settled[2].status === 'fulfilled' ? settled[2].value : [];
+    return [...audiusTracks, ...archiveTracks, ...itunesTracks];
   }
 
   private async resolveYoutubeFallback(
@@ -91,7 +96,9 @@ export class ProviderRegistry {
     if (cached && cached.expiresAtMs > Date.now()) {
       return cached.target === 'audius'
         ? this.audius.resolveStream(cached.id, signal)
-        : this.itunes.resolveStream(cached.id, signal);
+        : cached.target === 'archive'
+          ? this.archive.resolveStream(cached.id, signal)
+          : this.itunes.resolveStream(cached.id, signal);
     }
 
     const meta = await this.resolveYoutubeMetadata(sourceTrackId, hint, signal);
@@ -110,11 +117,11 @@ export class ProviderRegistry {
       const aExact = normalizeMatchText(a.title) === targetNorm ? 1 : 0;
       const bExact = normalizeMatchText(b.title) === targetNorm ? 1 : 0;
       if (aExact !== bExact) return bExact - aExact;
-      // Prefer full-length Audius when exact title matches, otherwise commercial iTunes match
-      if (aExact && bExact && a.source !== b.source) {
-        return a.source === 'audius' ? -1 : 1;
-      }
-      return a.source === 'itunes' && b.source !== 'itunes' ? -1 : 0;
+      // Prefer full-length streams (audius / archive) before 30s previews when matched
+      const aFull = a.source !== 'itunes' ? 1 : 0;
+      const bFull = b.source !== 'itunes' ? 1 : 0;
+      if (aFull !== bFull) return bFull - aFull;
+      return 0;
     });
 
     for (const candidate of ordered.slice(0, 3)) {
@@ -122,10 +129,12 @@ export class ProviderRegistry {
         const resolved =
           candidate.source === 'audius'
             ? await this.audius.resolveStream(candidate.sourceTrackId, signal)
-            : candidate.source === 'itunes'
-              ? await this.itunes.resolveStream(candidate.sourceTrackId, signal)
-              : null;
-        if (resolved && (candidate.source === 'audius' || candidate.source === 'itunes')) {
+            : candidate.source === 'archive'
+              ? await this.archive.resolveStream(candidate.sourceTrackId, signal)
+              : candidate.source === 'itunes'
+                ? await this.itunes.resolveStream(candidate.sourceTrackId, signal)
+                : null;
+        if (resolved && (candidate.source === 'audius' || candidate.source === 'archive' || candidate.source === 'itunes')) {
           this.youtubeFallbackCache.set(sourceTrackId, {
             target: candidate.source,
             id: candidate.sourceTrackId,
@@ -144,11 +153,17 @@ export class ProviderRegistry {
   async search(query: string, signal?: AbortSignal): Promise<UnifiedTrack[]> {
     const providers = this.listSearchProviders();
     const settled = await Promise.allSettled(providers.map((p) => p.search(query, signal)));
-    const tracks: UnifiedTrack[] = [];
+    const fullLength: UnifiedTrack[] = [];
+    const previews: UnifiedTrack[] = [];
     for (const item of settled) {
-      if (item.status === 'fulfilled') tracks.push(...item.value);
+      if (item.status !== 'fulfilled') continue;
+      for (const track of item.value) {
+        if (track.source === 'itunes') previews.push(track);
+        else fullLength.push(track);
+      }
     }
-    return tracks;
+    // Always surface full-length tracks before 30s iTunes previews
+    return [...fullLength, ...previews];
   }
 
   async resolveStream(
@@ -160,6 +175,8 @@ export class ProviderRegistry {
     switch (source) {
       case 'audius':
         return this.audius.resolveStream(sourceTrackId, signal);
+      case 'archive':
+        return this.archive.resolveStream(sourceTrackId, signal);
       case 'itunes':
         return this.itunes.resolveStream(sourceTrackId, signal);
       case 'addon':
@@ -178,6 +195,7 @@ export class ProviderRegistry {
 
   invalidateStream(source: StreamableSource, sourceTrackId: string): void {
     if (source === 'audius') this.audius.invalidateCache(sourceTrackId);
+    else if (source === 'archive') this.archive.invalidateCache(sourceTrackId);
     else if (source === 'itunes') this.itunes.invalidateCache(sourceTrackId);
     else if (source === 'youtube') {
       this.youtube.invalidateCache(sourceTrackId);
@@ -187,6 +205,7 @@ export class ProviderRegistry {
 
   async getRelated(source: StreamableSource, sourceTrackId: string, hint?: TrackHint): Promise<UnifiedTrack[]> {
     if (source === 'audius') return this.audius.getRelated(sourceTrackId);
+    if (source === 'archive') return this.archive.getRelated(sourceTrackId);
     if (source === 'itunes') return this.itunes.getRelated(sourceTrackId);
     if (source === 'youtube') {
       if (INCLUDE_YOUTUBE_SEARCH) {
