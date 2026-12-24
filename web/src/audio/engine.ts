@@ -100,9 +100,8 @@ class DualDeckAudioEngine {
       if (idx === this.activeIdx) this.onStatusChange?.('loading');
     });
     el.addEventListener('error', () => {
-      if (idx === this.activeIdx && this.loadedTrackIds[idx]) {
-        this.onStatusChange?.('error', 'Unable to stream this track right now.');
-      }
+      if (idx !== this.activeIdx || !this.loadedTrackIds[idx]) return;
+      void this.reportStreamError(idx, 'Unable to stream this track right now.');
     });
   }
 
@@ -221,6 +220,35 @@ class DualDeckAudioEngine {
     this.onStatusChange?.('loading');
   }
 
+  private async reportStreamError(idx: 0 | 1, fallbackMessage: string): Promise<void> {
+    const el = this.decks[idx];
+    const failedSrc = el.currentSrc || el.src;
+    const failedTrackId = this.loadedTrackIds[idx];
+    if (!failedTrackId) return;
+
+    if (failedSrc && failedSrc.includes('/api/')) {
+      try {
+        const res = await fetch(failedSrc, { headers: { Range: 'bytes=0-0' } });
+        if (idx !== this.activeIdx || this.loadedTrackIds[idx] !== failedTrackId) return;
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as { message?: string } | null;
+          if (body?.message) {
+            this.onStatusChange?.('error', `Stream unavailable: ${body.message}. Upload an MP3/M4A file or switch track.`);
+            return;
+          }
+        }
+      } catch {
+        if (idx === this.activeIdx && this.loadedTrackIds[idx] === failedTrackId) {
+          this.onStatusChange?.('error', 'Unable to reach audio stream server.');
+        }
+        return;
+      }
+    }
+    if (idx === this.activeIdx && this.loadedTrackIds[idx] === failedTrackId) {
+      this.onStatusChange?.('error', fallbackMessage);
+    }
+  }
+
   async play(): Promise<'ok' | 'blocked' | 'error'> {
     try {
       await this.front.play();
@@ -236,7 +264,12 @@ class DualDeckAudioEngine {
       if (name === 'AbortError') {
         return 'ok';
       }
-      this.onStatusChange?.('error', err instanceof Error ? err.message : 'Unable to play this audio stream.');
+      const fallback = err instanceof Error ? err.message : 'Unable to play this audio stream.';
+      if (name === 'NotSupportedError') {
+        void this.reportStreamError(this.activeIdx, fallback);
+      } else {
+        this.onStatusChange?.('error', fallback);
+      }
       return 'error';
     }
   }
