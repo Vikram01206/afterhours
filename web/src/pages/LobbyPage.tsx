@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import {
   ArrowRight,
   LockSimple,
@@ -21,6 +21,19 @@ import { resolveArtworkUrl } from '../config';
 const SPRING = { type: 'spring' as const, stiffness: 320, damping: 28 };
 
 export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void }) {
+  const heroSectionRef = useRef<HTMLElement | null>(null);
+  const reducedMotion = useReducedMotion();
+  const { scrollYProgress: heroScroll } = useScroll({
+    target: heroSectionRef,
+    offset: ['start start', 'end start'],
+  });
+  // Independent scroll-craft depth planes (restrained transforms, zero cursor wobble)
+  const copyY = useTransform(heroScroll, [0, 1], [0, -32]);
+  const copyOpacity = useTransform(heroScroll, [0, 0.82], [1, 0.2]);
+  const artY = useTransform(heroScroll, [0, 1], [-12, 24]);
+  const smokeY = useTransform(heroScroll, [0, 1], [0, -38]);
+  const glowY = useTransform(heroScroll, [0, 1], [0, 48]);
+
   const displayName = useRoomStore((s) => s.displayName);
   const setDisplayName = useRoomStore((s) => s.setDisplayName);
   const authUser = useRoomStore((s) => s.authUser);
@@ -253,12 +266,28 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
         </motion.header>
 
         <div className="mx-auto max-w-[1340px] px-5 md:px-12">
-          {/* 50/50 Editorial Vintage Hollywood Split Hero */}
-          <section className="grid grid-cols-1 items-center gap-10 py-10 lg:grid-cols-12 lg:gap-14 lg:py-14">
+          {/* Full-Viewport First Screen: 50/50 Editorial Vintage Hollywood Hero (Scroll-Craft Depth) */}
+          <section
+            ref={heroSectionRef}
+            className="relative grid min-h-[calc(100dvh-86px)] grid-cols-1 content-center items-center gap-10 py-10 lg:grid-cols-12 lg:gap-14 lg:py-12"
+          >
+            {/* Atmospheric Rear Warmth Plane */}
             <motion.div
-              initial={{ opacity: 0, y: 16 }}
+              aria-hidden="true"
+              style={reducedMotion ? undefined : { y: glowY }}
+              className="pointer-events-none absolute -right-12 top-1/2 -z-10 h-[420px] w-[420px] -translate-y-1/2 rounded-full opacity-55 blur-3xl lg:h-[520px] lg:w-[520px]"
+            >
+              <div
+                className="h-full w-full rounded-full"
+                style={{ background: 'radial-gradient(circle, rgba(164, 52, 46, 0.22) 0%, rgba(213, 181, 118, 0.08) 50%, transparent 72%)' }}
+              />
+            </motion.div>
+
+            <motion.div
+              initial={reducedMotion ? undefined : { opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+              style={reducedMotion ? undefined : { y: copyY, opacity: copyOpacity }}
               className="lg:col-span-5"
             >
               <span className="inline-flex items-center rounded-full border border-[rgba(213,181,118,0.4)] bg-[rgba(213,181,118,0.06)] px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--brass)]">
@@ -293,7 +322,7 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
                 <a
                   href="#lobby-directory"
                   onClick={() => {
-                    setTimeout(() => joinInputRef.current?.focus(), 250);
+                    setTimeout(() => joinInputRef.current?.focus(), 350);
                   }}
                   className="inline-flex items-center gap-2 border-b border-[rgba(213,181,118,0.42)] pb-1 text-sm font-medium text-[var(--ink-primary)] transition hover:border-[var(--brass)] hover:text-[var(--brass)]"
                 >
@@ -303,13 +332,28 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
               </div>
             </motion.div>
 
-            <div className="lg:col-span-7">
-              <HeroSalonArtwork />
-            </div>
+            <motion.div
+              initial={reducedMotion ? undefined : { opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.75, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+              className="lg:col-span-7"
+            >
+              <HeroSalonArtwork
+                artY={reducedMotion ? undefined : artY}
+                smokeY={reducedMotion ? undefined : smokeY}
+              />
+            </motion.div>
           </section>
 
-          {/* Liquid-Glass Join By Code Bar */}
-          <section id="lobby-directory" className="pb-10">
+          {/* Below-the-Fold Lobby Directory Chapter (Cleanly separated from Opening Hero) */}
+          <motion.section
+            id="lobby-directory"
+            initial={reducedMotion ? undefined : { opacity: 0, y: 24 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.25 }}
+            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+            className="border-t border-[rgba(213,181,118,0.12)] pt-12 pb-10"
+          >
             <div className="glass-panel flex flex-wrap items-center justify-between gap-4 rounded-[1.5rem] px-5 py-4 md:px-7">
               <form
                 onSubmit={(e) => {
@@ -344,7 +388,7 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
               </div>
             </div>
             {formError && <p className="mt-2.5 px-2 text-xs text-red-300">{formError}</p>}
-          </section>
+          </motion.section>
 
           {/* My Private & Saved Rooms (visible for signed-in users AND guest creators holding host tokens) */}
           {(authUser || myRooms.length > 0) && (
