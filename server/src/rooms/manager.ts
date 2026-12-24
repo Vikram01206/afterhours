@@ -1051,6 +1051,16 @@ export class RoomManager {
         );
         return;
       }
+      case 'chat.clear': {
+        if (!session.member.isHost && room.hostOnlyControl) {
+          this.send(session.socket, { type: 'error', error: 'host_only', message: 'Only the host can clear chat in Host Mode.' });
+          return;
+        }
+        this.store.clearMessages(room.code);
+        this.broadcast(room, { type: 'chat.cleared' });
+        this.recordActivity(room, 'chat_clear', session.member.displayName, 'cleared the chat');
+        return;
+      }
       case 'reaction': {
         if (now - session.lastReactionAtMs < 180) return;
         session.lastReactionAtMs = now;

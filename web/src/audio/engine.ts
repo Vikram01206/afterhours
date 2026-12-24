@@ -36,9 +36,14 @@ class DualDeckAudioEngine {
   private fadeGains: { a: number; b: number } = { a: 1, b: 0 };
   private outgoingIdx: 0 | 1 = 1;
   private pendingSeekSec: [number | null, number | null] = [null, null];
+  private getTargetPositionSec: (() => number | null) | null = null;
 
   onTimeUpdate?: (sec: number, durationSec: number) => void;
   onStatusChange?: (status: 'idle' | 'loading' | 'playing' | 'paused' | 'error', error?: string) => void;
+
+  setTargetPositionProvider(provider: (() => number | null) | null): void {
+    this.getTargetPositionSec = provider;
+  }
 
   constructor() {
     const a = new Audio();
@@ -67,11 +72,14 @@ class DualDeckAudioEngine {
       const target = this.pendingSeekSec[idx];
       if (target !== null && el.readyState >= 1) {
         this.pendingSeekSec[idx] = null;
+        // Recompute live room position at the moment audio finishes buffering to eliminate join stutter
+        const liveSec = idx === this.activeIdx ? (this.getTargetPositionSec?.() ?? target) : target;
         try {
-          const max = Number.isFinite(el.duration) && el.duration > 0 ? Math.max(0, el.duration - 0.1) : target;
-          el.currentTime = Math.min(target, max);
+          const max = Number.isFinite(el.duration) && el.duration > 0 ? Math.max(0, el.duration - 0.1) : liveSec;
+          el.currentTime = Math.min(Math.max(0, liveSec), max);
+          if (idx === this.activeIdx) this.lastHardSeekAtMs = performance.now();
         } catch {
-          // Wait for next readiness event
+          this.pendingSeekSec[idx] = liveSec;
         }
       }
     };
@@ -216,6 +224,8 @@ class DualDeckAudioEngine {
   async play(): Promise<'ok' | 'blocked' | 'error'> {
     try {
       await this.front.play();
+      // Give the browser audio pipeline a brief cooldown before soft/hard sync reacts right after start
+      this.lastHardSeekAtMs = performance.now();
       return 'ok';
     } catch (err) {
       const name = err instanceof Error ? err.name : '';

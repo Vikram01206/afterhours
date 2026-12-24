@@ -163,6 +163,7 @@ export interface RoomStoreState {
   voteSkip: () => void;
   sendChat: (text: string, replyToId?: string | null) => void;
   sendTyping: (isTyping: boolean) => void;
+  clearChat: () => void;
   setChatVisible: (visible: boolean) => void;
   clearUnreadChat: () => void;
   sendReaction: (symbol: string) => void;
@@ -319,7 +320,14 @@ function disconnectSocket(): void {
 }
 
 export const useRoomStore = create<RoomStoreState>()((set, get) => {
-  // Bind audio engine callbacks once
+  // Bind audio engine callbacks and dynamic live target clock provider once
+  audioEngine.setTargetPositionProvider(() => {
+    const s = get();
+    if (!s.code || !s.playback.track) return null;
+    const now = clock.serverNowMs();
+    if (now === null) return null;
+    return effectivePositionAt(s.playback, now) / 1000;
+  });
   audioEngine.onTimeUpdate = (sec, dur) => {
     set((s) => ({
       playheadSec: sec,
@@ -365,8 +373,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     }
 
     const syncedNow = clock.serverNowMs();
-    if (state.playback.isPlaying && syncedNow === null) {
-      // Wait for NTP clock sync before seeking/starting on a playing room
+    if (state.playback.isPlaying && (!clock.hasCalibrated || syncedNow === null)) {
+      // Wait for initial 2-sample / low-RTT NTP lock before starting live playback on join
       return;
     }
     const serverNow = syncedNow ?? Date.now();
@@ -463,8 +471,12 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         return;
       }
       case 'pong': {
+        const wasCalibrated = clock.hasCalibrated;
         clock.record(frame.clientMs, frame.serverMs, receivedAt);
-        set({ clockSynced: clock.synced, roundTripMs: clock.roundTripMs });
+        set({ clockSynced: clock.hasCalibrated, roundTripMs: clock.roundTripMs });
+        if (!wasCalibrated && clock.hasCalibrated) {
+          alignAudioWithRoom();
+        }
         return;
       }
       case 'state': {
@@ -537,6 +549,10 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
             unreadChatCount: s.chatVisible ? 0 : nextUnread,
           };
         });
+        return;
+      }
+      case 'chat.cleared': {
+        set({ messages: [], unreadChatCount: 0, typingNames: {} });
         return;
       }
       case 'chat.typing': {
@@ -657,9 +673,10 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         if (id !== wsLoopId) return;
         backoff = 800;
         set({ connection: 'live', error: null });
-        // Rapid 6-sample NTP burst locks clock offset in <750ms
-        for (let i = 0; i < 6; i++) {
-          setTimeout(() => sendFrame({ type: 'ping', clientMs: clock.nowMs() }), i * 120);
+        // Fast staggered 6-sample NTP burst calibrates initial clock offset within <500ms
+        const pingOffsets = [0, 50, 120, 210, 320, 460];
+        for (const delay of pingOffsets) {
+          setTimeout(() => sendFrame({ type: 'ping', clientMs: clock.nowMs() }), delay);
         }
         pingInterval = setInterval(() => sendFrame({ type: 'ping', clientMs: clock.nowMs() }), 10_000);
         syncInterval = setInterval(() => alignAudioWithRoom(), SYNC_CONSTANTS.SYNC_TICK_MS);
@@ -1028,6 +1045,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     },
 
     joinRoom: async (code, displayName, password) => {
+      const reqStartMs = clock.nowMs();
       const res = await fetchWithTimeout(apiUrl(`/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/join`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1040,7 +1058,12 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         });
       }
       const data = (await res.json()) as JoinRoomResponse;
-      return adoptJoin(data, displayName);
+      const roomCode = adoptJoin(data, displayName);
+      if (Number.isFinite(data.serverMs)) {
+        clock.record(reqStartMs, data.serverMs, clock.nowMs());
+        set({ clockSynced: clock.hasCalibrated, roundTripMs: clock.roundTripMs });
+      }
+      return roomCode;
     },
 
     tryResumeSession: (code) => {
@@ -1198,6 +1221,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     voteSkip: () => sendFrame({ type: 'vote.skip' }),
     sendChat: (text, replyToId) => sendFrame({ type: 'chat.send', text, replyToId }),
     sendTyping: (isTyping) => sendFrame({ type: 'chat.typing', isTyping }),
+    clearChat: () => sendFrame({ type: 'chat.clear' }),
     setChatVisible: (visible) => set((s) => ({ chatVisible: visible, unreadChatCount: visible ? 0 : s.unreadChatCount })),
     clearUnreadChat: () => set({ unreadChatCount: 0 }),
     sendReaction: (symbol) => sendFrame({ type: 'reaction', symbol }),

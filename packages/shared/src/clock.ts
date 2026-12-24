@@ -30,6 +30,15 @@ export class ServerClock {
     return this.offsetMs !== null;
   }
 
+  /**
+   * True once at least 2 WS/clock samples are recorded OR a low-RTT sample (< 220ms) has arrived,
+   * preventing a noisy first cold-handshake packet from miscalibrating initial playback.
+   */
+  get hasCalibrated(): boolean {
+    if (this.offsetMs === null) return false;
+    return this.samples.length >= 2 || this.roundTripMs <= 220;
+  }
+
   record(sentAtLocalMs: number, serverMs: number, receivedAtLocalMs: number): void {
     const roundTrip = Math.max(0, receivedAtLocalMs - sentAtLocalMs);
     const midpoint = sentAtLocalMs + Math.floor(roundTrip / 2);

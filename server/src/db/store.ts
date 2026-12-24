@@ -68,6 +68,7 @@ export interface RoomStore {
   deleteUpload(roomCode: string, id: string): StoredUpload | null;
   saveMessage(roomCode: string, message: ChatMessage, maxKeep: number): void;
   listMessages(roomCode: string, limit: number): ChatMessage[];
+  clearMessages(roomCode: string): void;
   saveDoodle(roomCode: string, stroke: DoodleStroke, maxKeep: number): void;
   deleteDoodle(roomCode: string, strokeId: string): void;
   clearDoodles(roomCode: string): void;
@@ -438,6 +439,10 @@ export class SqliteRoomStore implements RoomStore {
       replyToId: r.reply_to_id ? String(r.reply_to_id) : null,
       createdAtMs: Number(r.created_at_ms),
     }));
+  }
+
+  clearMessages(roomCode: string): void {
+    this.db.prepare('DELETE FROM room_messages WHERE room_code = ?').run(roomCode);
   }
 
   saveDoodle(roomCode: string, stroke: DoodleStroke, maxKeep: number): void {

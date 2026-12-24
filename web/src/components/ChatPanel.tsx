@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PaperPlaneTilt } from '@phosphor-icons/react';
+import { PaperPlaneTilt, Trash } from '@phosphor-icons/react';
 import { useRoomStore } from '../state/useRoomStore';
 
 function formatClock(ms: number): string {
@@ -10,16 +10,24 @@ export function ChatPanel() {
   const messages = useRoomStore((s) => s.messages);
   const typingNames = useRoomStore((s) => s.typingNames);
   const myId = useRoomStore((s) => s.you?.memberId);
+  const isHost = useRoomStore((s) => s.you?.isHost ?? false);
+  const hostOnlyControl = useRoomStore((s) => s.hostOnlyControl);
   const sendChat = useRoomStore((s) => s.sendChat);
   const sendTyping = useRoomStore((s) => s.sendTyping);
+  const clearChat = useRoomStore((s) => s.clearChat);
 
   const [draft, setDraft] = useState('');
+  const [confirmClear, setConfirmClear] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const typingTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     endRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
+  }, [messages.length]);
+
+  useEffect(() => {
+    if (messages.length === 0) setConfirmClear(false);
   }, [messages.length]);
 
   const handleChange = (val: string) => {
@@ -39,9 +47,48 @@ export function ChatPanel() {
   };
 
   const typingList = Object.values(typingNames);
+  const canClear = messages.length > 0 && (!hostOnlyControl || isHost);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">
+          Lounge Chat ({messages.length})
+        </p>
+        {canClear && (
+          !confirmClear ? (
+            <button
+              type="button"
+              onClick={() => setConfirmClear(true)}
+              className="flex items-center gap-1 rounded-full border border-[var(--hairline)] px-2.5 py-1 text-[11px] text-[var(--ink-muted)] transition hover:border-red-400/40 hover:text-red-300"
+            >
+              <Trash size={11} weight="light" />
+              <span>Clear</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  clearChat();
+                  setConfirmClear(false);
+                }}
+                className="rounded-full border border-red-400/40 bg-red-950/45 px-2.5 py-1 text-[11px] font-medium text-red-200 transition hover:bg-red-900/55"
+              >
+                Confirm Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClear(false)}
+                className="rounded-full px-2 py-1 text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              >
+                Cancel
+              </button>
+            </div>
+          )
+        )}
+      </div>
+
       {typingList.length > 0 && (
         <div className="flex items-center justify-between rounded-xl border border-emerald-400/20 bg-emerald-950/25 px-3 py-1.5 text-[11px] text-emerald-200">
           <span className="flex items-center gap-2">

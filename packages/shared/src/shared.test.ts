@@ -28,6 +28,18 @@ describe('ServerClock', () => {
     expect(clock.offsetMs).toBe(5000);
     now = 3000;
     expect(clock.serverNowMs()).toBe(8000);
+    expect(clock.hasCalibrated).toBe(true);
+  });
+
+  it('requires 2 samples or low RTT before releasing playback calibration', () => {
+    const clock = new ServerClock(() => 1000);
+    expect(clock.hasCalibrated).toBe(false);
+    // High-RTT cold sample alone does not prematurely lock calibration
+    clock.record(1000, 5000, 1400);
+    expect(clock.hasCalibrated).toBe(false);
+    // Second sample confirms offset calibration
+    clock.record(1500, 5500, 1650);
+    expect(clock.hasCalibrated).toBe(true);
   });
 });
 

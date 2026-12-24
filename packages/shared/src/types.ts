@@ -223,6 +223,7 @@ export type WsClientFrame =
   | { type: 'vote.skip' }
   | { type: 'chat.send'; text: string; replyToId?: string | null }
   | { type: 'chat.typing'; isTyping: boolean }
+  | { type: 'chat.clear' }
   | { type: 'reaction'; symbol: string }
   | { type: 'doodle.stroke'; stroke: Omit<DoodleStroke, 'memberId' | 'displayName' | 'createdAtMs'> }
   | { type: 'doodle.drawing'; isDrawing: boolean }
@@ -243,6 +244,7 @@ export type WsServerFrame =
   | { type: 'uploads'; uploads: UnifiedTrack[] }
   | { type: 'chat.message'; message: ChatMessage }
   | { type: 'chat.typing'; memberId: string; displayName: string; isTyping: boolean }
+  | { type: 'chat.cleared' }
   | { type: 'reaction'; id: string; symbol: string; by: string; atMs: number }
   | { type: 'doodle.patch'; op: 'stroke'; stroke: DoodleStroke }
   | { type: 'doodle.patch'; op: 'undo'; strokeId: string }
