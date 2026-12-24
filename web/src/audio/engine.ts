@@ -9,7 +9,12 @@ export function streamUrlForTrack(track: UnifiedTrack): string {
   if (track.source === 'upload') {
     return apiUrl(`/api/uploads/${encodeURIComponent(track.sourceTrackId)}/stream`);
   }
-  return apiUrl(`/api/stream/${track.source}/${encodeURIComponent(track.sourceTrackId)}`);
+  const base = apiUrl(`/api/stream/${track.source}/${encodeURIComponent(track.sourceTrackId)}`);
+  if (track.source === 'youtube') {
+    const q = new URLSearchParams({ title: track.title, artist: track.artist });
+    return `${base}?${q.toString()}`;
+  }
+  return base;
 }
 
 export interface SyncTelemetry {
@@ -309,7 +314,7 @@ class DualDeckAudioEngine {
       return { driftMs: 0, rate: 1, mode: 'locked' };
     }
 
-    if (this.front.readyState < 2) {
+    if (this.front.readyState < 2 || this.front.ended) {
       return { driftMs: 0, rate: 1, mode: 'waiting' };
     }
 

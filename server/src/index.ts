@@ -370,18 +370,19 @@ async function bootApp(): Promise<void> {
   const asStreamableSource = (s: string): Exclude<TrackSource, 'upload'> | null =>
     s === 'youtube' || s === 'addon' || s === 'audius' || s === 'itunes' ? s : null;
 
-  app.get<{ Params: { source: string; id: string } }>('/api/related/:source/:id', async (req, reply) => {
+  app.get<{ Params: { source: string; id: string }; Querystring: { title?: string; artist?: string } }>('/api/related/:source/:id', async (req, reply) => {
     if (!limiter.allow(`related:${req.ip}`, 30, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
     const source = asStreamableSource(req.params.source);
     if (!source || !isStreamableTrackSource(source)) return { tracks: [] };
-    const tracks = await providers.getRelated(source, req.params.id);
+    const hint = { title: req.query.title?.slice(0, 120), artist: req.query.artist?.slice(0, 120) };
+    const tracks = await providers.getRelated(source, req.params.id, hint);
     return { tracks };
   });
 
   // ── Proxied Streaming (zero CORS, HTTP Range pass-through, 403 retry) ───
-  app.get<{ Params: { source: string; id: string } }>('/api/stream/:source/:id', async (req, reply) => {
+  app.get<{ Params: { source: string; id: string }; Querystring: { title?: string; artist?: string } }>('/api/stream/:source/:id', async (req, reply) => {
     const source = asStreamableSource(req.params.source);
     const { id } = req.params;
     if (!source) {
@@ -391,9 +392,10 @@ async function bootApp(): Promise<void> {
       return reply.code(429).send({ error: 'rate_limited' });
     }
 
+    const hint = { title: req.query.title?.slice(0, 120), artist: req.query.artist?.slice(0, 120) };
     try {
       const attempt = async () => {
-        const resolved = await providers.resolveStream(source, id);
+        const resolved = await providers.resolveStream(source, id, undefined, hint);
         const safeTarget = await validatePublicHttpUrl(resolved.url);
         if (!safeTarget) {
           throw new Error('Upstream stream target rejected by security policy');

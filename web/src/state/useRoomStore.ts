@@ -1291,7 +1291,10 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       if (!isStreamableTrackSource(track.source)) return;
       set({ suggestionsLoading: true, suggestionsForTrackId: track.id, suggestionsPage: 0 });
       try {
-        const res = await fetch(apiUrl(`/api/related/${track.source}/${encodeURIComponent(track.sourceTrackId)}`));
+        const hint = track.source === 'youtube'
+          ? `?${new URLSearchParams({ title: track.title, artist: track.artist }).toString()}`
+          : '';
+        const res = await fetch(apiUrl(`/api/related/${track.source}/${encodeURIComponent(track.sourceTrackId)}${hint}`));
         if (!res.ok) throw new Error('Suggestions unavailable');
         const data = (await res.json()) as { tracks: UnifiedTrack[] };
         if (get().suggestionsForTrackId === track.id) {
@@ -1333,8 +1336,11 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
       set({ suggestionsLoading: true });
       try {
+        const hint = candidateSeed.source === 'youtube'
+          ? `?${new URLSearchParams({ title: candidateSeed.title, artist: candidateSeed.artist }).toString()}`
+          : '';
         const res = await fetch(
-          apiUrl(`/api/related/${candidateSeed.source}/${encodeURIComponent(candidateSeed.sourceTrackId)}`),
+          apiUrl(`/api/related/${candidateSeed.source}/${encodeURIComponent(candidateSeed.sourceTrackId)}${hint}`),
         );
         if (!res.ok) throw new Error('Suggestions unavailable');
         const data = (await res.json()) as { tracks: UnifiedTrack[] };

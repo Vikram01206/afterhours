@@ -7,15 +7,38 @@ import type { ResolvedStream, StreamProvider } from './types.js';
 
 export type StreamableSource = Exclude<TrackSource, 'upload'>;
 
+export interface TrackHint {
+  title?: string;
+  artist?: string;
+}
+
 const INCLUDE_YOUTUBE_SEARCH =
   process.env.ENABLE_YOUTUBE_SEARCH === 'true' ||
   (!process.env.RAILWAY_ENVIRONMENT && !process.env.RAILWAY_PUBLIC_DOMAIN && process.env.ENABLE_YOUTUBE_SEARCH !== 'false');
+
+function stripNoise(value: string): string {
+  return value
+    .replace(/\s*[\(\[](?:official|lyric|lyrics|audio|video|4k|hd|hq|music video|mv|visualizer|full song|full video)[^\)\]]*[\)\]]/gi, ' ')
+    .replace(/\s*\|\s*[^|]+$/g, ' ')
+    .replace(/\s+-\s+Topic$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeMatchText(value: string): string {
+  return stripNoise(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export class ProviderRegistry {
   readonly audius = new AudiusProvider();
   readonly itunes = new ItunesProvider();
   readonly youtube = new InnerTubeProvider();
   readonly addon = new AddonProvider(loadAddonsFromEnv());
+  private readonly youtubeFallbackCache = new Map<string, { target: StreamableSource; id: string; expiresAtMs: number }>();
 
   private listSearchProviders(): StreamProvider[] {
     const list: StreamProvider[] = [];
@@ -24,6 +47,98 @@ export class ProviderRegistry {
     list.push(this.itunes, this.audius);
     if (INCLUDE_YOUTUBE_SEARCH) list.push(this.youtube);
     return list;
+  }
+
+  private async resolveYoutubeMetadata(
+    sourceTrackId: string,
+    hint?: TrackHint,
+    signal?: AbortSignal,
+  ): Promise<{ title: string; artist: string } | null> {
+    const hintedTitle = stripNoise(hint?.title ?? '');
+    const hintedArtist = stripNoise((hint?.artist ?? '').split(/[,&]/)[0] ?? '');
+    if (hintedTitle) {
+      return { title: hintedTitle, artist: hintedArtist };
+    }
+    try {
+      const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${sourceTrackId}`)}&format=json`;
+      const res = await fetch(oembedUrl, { signal: signal ?? AbortSignal.timeout(5000) });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { title?: string; author_name?: string };
+      const title = stripNoise(data.title ?? '');
+      if (!title) return null;
+      return { title, artist: stripNoise(data.author_name ?? '') };
+    } catch {
+      return null;
+    }
+  }
+
+  private async searchOpenApis(query: string, signal?: AbortSignal): Promise<UnifiedTrack[]> {
+    const settled = await Promise.allSettled([
+      this.itunes.search(query, signal),
+      this.audius.search(query, signal),
+    ]);
+    const itunesTracks = settled[0].status === 'fulfilled' ? settled[0].value : [];
+    const audiusTracks = settled[1].status === 'fulfilled' ? settled[1].value : [];
+    return [...itunesTracks, ...audiusTracks];
+  }
+
+  private async resolveYoutubeFallback(
+    sourceTrackId: string,
+    hint?: TrackHint,
+    signal?: AbortSignal,
+  ): Promise<ResolvedStream> {
+    const cached = this.youtubeFallbackCache.get(sourceTrackId);
+    if (cached && cached.expiresAtMs > Date.now()) {
+      return cached.target === 'audius'
+        ? this.audius.resolveStream(cached.id, signal)
+        : this.itunes.resolveStream(cached.id, signal);
+    }
+
+    const meta = await this.resolveYoutubeMetadata(sourceTrackId, hint, signal);
+    if (!meta) {
+      throw new Error('Legacy track is unavailable on cloud radio — search a song or upload an MP3/M4A file.');
+    }
+
+    const query = [meta.title, meta.artist].filter(Boolean).join(' ').slice(0, 100);
+    let candidates = await this.searchOpenApis(query, signal);
+    if (candidates.length === 0 && meta.artist) {
+      candidates = await this.searchOpenApis(meta.title, signal);
+    }
+
+    const targetNorm = normalizeMatchText(meta.title);
+    const ordered = [...candidates].sort((a, b) => {
+      const aExact = normalizeMatchText(a.title) === targetNorm ? 1 : 0;
+      const bExact = normalizeMatchText(b.title) === targetNorm ? 1 : 0;
+      if (aExact !== bExact) return bExact - aExact;
+      // Prefer full-length Audius when exact title matches, otherwise commercial iTunes match
+      if (aExact && bExact && a.source !== b.source) {
+        return a.source === 'audius' ? -1 : 1;
+      }
+      return a.source === 'itunes' && b.source !== 'itunes' ? -1 : 0;
+    });
+
+    for (const candidate of ordered.slice(0, 3)) {
+      try {
+        const resolved =
+          candidate.source === 'audius'
+            ? await this.audius.resolveStream(candidate.sourceTrackId, signal)
+            : candidate.source === 'itunes'
+              ? await this.itunes.resolveStream(candidate.sourceTrackId, signal)
+              : null;
+        if (resolved && (candidate.source === 'audius' || candidate.source === 'itunes')) {
+          this.youtubeFallbackCache.set(sourceTrackId, {
+            target: candidate.source,
+            id: candidate.sourceTrackId,
+            expiresAtMs: Date.now() + 10 * 60_000,
+          });
+          return resolved;
+        }
+      } catch {
+        // Try next candidate
+      }
+    }
+
+    throw new Error('No open stream match found for this track — search a song or upload an MP3/M4A file.');
   }
 
   async search(query: string, signal?: AbortSignal): Promise<UnifiedTrack[]> {
@@ -36,7 +151,12 @@ export class ProviderRegistry {
     return tracks;
   }
 
-  async resolveStream(source: StreamableSource, sourceTrackId: string, signal?: AbortSignal): Promise<ResolvedStream> {
+  async resolveStream(
+    source: StreamableSource,
+    sourceTrackId: string,
+    signal?: AbortSignal,
+    hint?: TrackHint,
+  ): Promise<ResolvedStream> {
     switch (source) {
       case 'audius':
         return this.audius.resolveStream(sourceTrackId, signal);
@@ -45,20 +165,49 @@ export class ProviderRegistry {
       case 'addon':
         return this.addon.resolveStream(sourceTrackId, signal);
       case 'youtube':
-        return this.youtube.resolveStream(sourceTrackId, signal);
+        if (INCLUDE_YOUTUBE_SEARCH) {
+          try {
+            return await this.youtube.resolveStream(sourceTrackId, signal);
+          } catch {
+            // Fall through to open-API fallback if YouTube refuses
+          }
+        }
+        return this.resolveYoutubeFallback(sourceTrackId, hint, signal);
     }
   }
 
   invalidateStream(source: StreamableSource, sourceTrackId: string): void {
     if (source === 'audius') this.audius.invalidateCache(sourceTrackId);
     else if (source === 'itunes') this.itunes.invalidateCache(sourceTrackId);
-    else if (source === 'youtube') this.youtube.invalidateCache(sourceTrackId);
+    else if (source === 'youtube') {
+      this.youtube.invalidateCache(sourceTrackId);
+      this.youtubeFallbackCache.delete(sourceTrackId);
+    }
   }
 
-  async getRelated(source: StreamableSource, sourceTrackId: string): Promise<UnifiedTrack[]> {
+  async getRelated(source: StreamableSource, sourceTrackId: string, hint?: TrackHint): Promise<UnifiedTrack[]> {
     if (source === 'audius') return this.audius.getRelated(sourceTrackId);
     if (source === 'itunes') return this.itunes.getRelated(sourceTrackId);
-    if (source === 'youtube') return this.youtube.getRelated(sourceTrackId);
+    if (source === 'youtube') {
+      if (INCLUDE_YOUTUBE_SEARCH) {
+        const yt = await this.youtube.getRelated(sourceTrackId);
+        if (yt.length > 0) return yt;
+      }
+      const meta = await this.resolveYoutubeMetadata(sourceTrackId, hint);
+      if (!meta) return [];
+      const primaryQuery = meta.artist || meta.title;
+      const results = await this.searchOpenApis(primaryQuery);
+      const currentNorm = normalizeMatchText(meta.title);
+      const seen = new Set<string>();
+      const out: UnifiedTrack[] = [];
+      for (const track of results) {
+        if (seen.has(track.id)) continue;
+        seen.add(track.id);
+        if (normalizeMatchText(track.title) === currentNorm) continue;
+        out.push(track);
+      }
+      return out.slice(0, 12);
+    }
     return [];
   }
 }
