@@ -585,7 +585,7 @@ async function bootApp(): Promise<void> {
     const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const xRoomToken = String(req.headers['x-room-token'] ?? '').trim();
     const userAuth = getAuthUser(req.headers.authorization);
-    const roomToken = xRoomToken || (!userAuth ? bearer : '') || null;
+    const roomToken = xRoomToken || (!userAuth?.user ? bearer : '') || null;
 
     try {
       await rooms.deleteUpload(req.params.code, req.params.id, {
