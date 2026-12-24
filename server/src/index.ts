@@ -38,6 +38,7 @@ const MAX_COVER_BYTES = 2 * 1024 * 1024;
 const MAX_ARTWORK_PROXY_BYTES = 5 * 1024 * 1024;
 
 const PLATFORM_ORIGINS = [
+  process.env.PUBLIC_ORIGIN ? process.env.PUBLIC_ORIGIN.trim() : null,
   process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
   process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null,
   process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : null,
@@ -48,12 +49,14 @@ const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
   : ['http://localhost:5173', 'http://127.0.0.1:5173', `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`, ...PLATFORM_ORIGINS];
 
 const VERCEL_PREVIEW_RE = /^https:\/\/afterhours(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+const TUNNEL_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.(?:trycloudflare\.com|ts\.net)$/i;
 
 function isOriginAllowed(origin: string | undefined, host: string | undefined): boolean {
   if (!origin) return true;
   if (host && (origin === `https://${host}` || origin === `http://${host}`)) return true;
   if (ALLOWED_ORIGINS.includes(origin)) return true;
   if (VERCEL_PREVIEW_RE.test(origin)) return true;
+  if (TUNNEL_ORIGIN_RE.test(origin)) return true;
   return false;
 }
 
@@ -128,7 +131,7 @@ async function bootApp(): Promise<void> {
 
   await app.register(cors, {
     origin: (origin, cb) => {
-      if (!origin || ALLOWED_ORIGINS.includes(origin) || VERCEL_PREVIEW_RE.test(origin) || (process.env.RAILWAY_PUBLIC_DOMAIN && origin === `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`)) {
+      if (!origin || isOriginAllowed(origin, undefined)) {
         return cb(null, true);
       }
       return cb(null, false);

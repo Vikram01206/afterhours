@@ -45,10 +45,10 @@ export class ProviderRegistry {
   private listSearchProviders(): StreamProvider[] {
     const list: StreamProvider[] = [];
     if (this.addon.enabled) list.push(this.addon);
-    // Prioritize full-length open catalogs (Audius + Internet Archive) ahead of 30s iTunes previews
-    list.push(this.audius, this.archive);
+    // On local/residential hosts, prioritize YouTube Music (BitChord resolver) for full commercial tracks first;
+    // on Railway cloud, lead with bot-free full-length open catalogs (Audius + Internet Archive) ahead of 30s iTunes previews.
     if (INCLUDE_YOUTUBE_SEARCH) list.push(this.youtube);
-    list.push(this.itunes);
+    list.push(this.audius, this.archive, this.itunes);
     return list;
   }
 
