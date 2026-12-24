@@ -45,10 +45,10 @@ export class ProviderRegistry {
   private listSearchProviders(): StreamProvider[] {
     const list: StreamProvider[] = [];
     if (this.addon.enabled) list.push(this.addon);
-    // On local/residential hosts, prioritize YouTube Music (BitChord resolver) for full commercial tracks first;
-    // on Railway cloud, lead with bot-free full-length open catalogs (Audius + Internet Archive) ahead of 30s iTunes previews.
+    // On local/residential hosts, prioritize YouTube Music (BitChord resolver) first;
+    // on Railway cloud, use full-length open catalogs (Audius + Internet Archive) only — no 30s iTunes previews.
     if (INCLUDE_YOUTUBE_SEARCH) list.push(this.youtube);
-    list.push(this.audius, this.archive, this.itunes);
+    list.push(this.audius, this.archive);
     return list;
   }
 
@@ -79,12 +79,10 @@ export class ProviderRegistry {
     const settled = await Promise.allSettled([
       this.audius.search(query, signal),
       this.archive.search(query, signal),
-      this.itunes.search(query, signal),
     ]);
     const audiusTracks = settled[0].status === 'fulfilled' ? settled[0].value : [];
     const archiveTracks = settled[1].status === 'fulfilled' ? settled[1].value : [];
-    const itunesTracks = settled[2].status === 'fulfilled' ? settled[2].value : [];
-    return [...audiusTracks, ...archiveTracks, ...itunesTracks];
+    return [...audiusTracks, ...archiveTracks];
   }
 
   private async resolveYoutubeFallback(
@@ -96,14 +94,12 @@ export class ProviderRegistry {
     if (cached && cached.expiresAtMs > Date.now()) {
       return cached.target === 'audius'
         ? this.audius.resolveStream(cached.id, signal)
-        : cached.target === 'archive'
-          ? this.archive.resolveStream(cached.id, signal)
-          : this.itunes.resolveStream(cached.id, signal);
+        : this.archive.resolveStream(cached.id, signal);
     }
 
     const meta = await this.resolveYoutubeMetadata(sourceTrackId, hint, signal);
     if (!meta) {
-      throw new Error('Legacy track is unavailable on cloud radio — search a song or upload an MP3/M4A file.');
+      throw new Error('Legacy track is unavailable on cloud radio — search a full-length track or upload an MP3/M4A file.');
     }
 
     const query = [meta.title, meta.artist].filter(Boolean).join(' ').slice(0, 100);
@@ -116,12 +112,7 @@ export class ProviderRegistry {
     const ordered = [...candidates].sort((a, b) => {
       const aExact = normalizeMatchText(a.title) === targetNorm ? 1 : 0;
       const bExact = normalizeMatchText(b.title) === targetNorm ? 1 : 0;
-      if (aExact !== bExact) return bExact - aExact;
-      // Prefer full-length streams (audius / archive) before 30s previews when matched
-      const aFull = a.source !== 'itunes' ? 1 : 0;
-      const bFull = b.source !== 'itunes' ? 1 : 0;
-      if (aFull !== bFull) return bFull - aFull;
-      return 0;
+      return bExact - aExact;
     });
 
     for (const candidate of ordered.slice(0, 3)) {
@@ -131,10 +122,8 @@ export class ProviderRegistry {
             ? await this.audius.resolveStream(candidate.sourceTrackId, signal)
             : candidate.source === 'archive'
               ? await this.archive.resolveStream(candidate.sourceTrackId, signal)
-              : candidate.source === 'itunes'
-                ? await this.itunes.resolveStream(candidate.sourceTrackId, signal)
-                : null;
-        if (resolved && (candidate.source === 'audius' || candidate.source === 'archive' || candidate.source === 'itunes')) {
+              : null;
+        if (resolved && (candidate.source === 'audius' || candidate.source === 'archive')) {
           this.youtubeFallbackCache.set(sourceTrackId, {
             target: candidate.source,
             id: candidate.sourceTrackId,
@@ -147,23 +136,17 @@ export class ProviderRegistry {
       }
     }
 
-    throw new Error('No open stream match found for this track — search a song or upload an MP3/M4A file.');
+    throw new Error('No full-length open stream found for this track — upload an MP3/M4A file or search Audius/Archive.');
   }
 
   async search(query: string, signal?: AbortSignal): Promise<UnifiedTrack[]> {
     const providers = this.listSearchProviders();
     const settled = await Promise.allSettled(providers.map((p) => p.search(query, signal)));
-    const fullLength: UnifiedTrack[] = [];
-    const previews: UnifiedTrack[] = [];
+    const tracks: UnifiedTrack[] = [];
     for (const item of settled) {
-      if (item.status !== 'fulfilled') continue;
-      for (const track of item.value) {
-        if (track.source === 'itunes') previews.push(track);
-        else fullLength.push(track);
-      }
+      if (item.status === 'fulfilled') tracks.push(...item.value);
     }
-    // Always surface full-length tracks before 30s iTunes previews
-    return [...fullLength, ...previews];
+    return tracks;
   }
 
   async resolveStream(
@@ -206,7 +189,10 @@ export class ProviderRegistry {
   async getRelated(source: StreamableSource, sourceTrackId: string, hint?: TrackHint): Promise<UnifiedTrack[]> {
     if (source === 'audius') return this.audius.getRelated(sourceTrackId);
     if (source === 'archive') return this.archive.getRelated(sourceTrackId);
-    if (source === 'itunes') return this.itunes.getRelated(sourceTrackId);
+    if (source === 'itunes') {
+      const q = (hint?.artist || hint?.title || '').trim();
+      return q ? this.searchOpenApis(q) : [];
+    }
     if (source === 'youtube') {
       if (INCLUDE_YOUTUBE_SEARCH) {
         const yt = await this.youtube.getRelated(sourceTrackId);

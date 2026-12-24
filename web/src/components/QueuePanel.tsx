@@ -41,7 +41,6 @@ export function QueuePanel() {
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<UnifiedTrack[]>([]);
-  const [fullOnly, setFullOnly] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -114,7 +113,7 @@ export function QueuePanel() {
     ...(playbackTrack ? [playbackTrack.id] : []),
     ...upcoming.map((u) => u.track.id),
   ]);
-  const allEligibleSuggestions = suggestions.filter((t) => !queuedIds.has(t.id));
+  const allEligibleSuggestions = suggestions.filter((t) => !queuedIds.has(t.id) && t.source !== 'itunes');
   const pageSize = 5;
   const startIdx = allEligibleSuggestions.length > 0 ? (suggestionsPage * pageSize) % allEligibleSuggestions.length : 0;
   const filteredSuggestions = allEligibleSuggestions.slice(startIdx, startIdx + pageSize);
@@ -174,38 +173,15 @@ export function QueuePanel() {
 
         {/* Search results with staggered cascade & morphing Add button */}
         <AnimatePresence>
-          {results.length > 0 && (() => {
-            const visibleResults = fullOnly ? results.filter((t) => t.source !== 'itunes') : results;
-            const previewCount = results.filter((t) => t.source === 'itunes').length;
-            return (
+          {results.length > 0 && (
             <motion.section
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               className="space-y-1.5"
             >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[10px] uppercase tracking-[0.16em] text-[var(--brass)]">Search Results</p>
-                {previewCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setFullOnly((v) => !v)}
-                    className={`rounded-full border px-2 py-0.5 text-[10px] transition ${
-                      fullOnly
-                        ? 'border-[var(--brass)] bg-[var(--brass-soft)] text-[var(--brass)]'
-                        : 'border-[var(--hairline)] text-[var(--ink-muted)] hover:border-[var(--brass-border)] hover:text-[var(--ink-secondary)]'
-                    }`}
-                  >
-                    {fullOnly ? 'Full tracks only' : `Hide ${previewCount} 30s previews`}
-                  </button>
-                )}
-              </div>
-              {visibleResults.length === 0 ? (
-                <p className="rounded-xl border border-[var(--hairline)] px-3 py-2 text-[11px] text-[var(--ink-muted)]">
-                  Only 30s iTunes previews matched this query — click &ldquo;Full tracks only&rdquo; to show them or upload an MP3/M4A.
-                </p>
-              ) : (
-              visibleResults.map((t, i) => {
+              <p className="text-[10px] uppercase tracking-[0.16em] text-[var(--brass)]">Search Results</p>
+              {results.map((t, i) => {
                 const isAdded = Boolean(addedIds[t.id]);
                 const isNominated = Boolean(nominatedIds[t.id]);
                 return (
@@ -220,14 +196,7 @@ export function QueuePanel() {
                       {t.artworkUrl && <img src={resolveArtworkUrl(t.artworkUrl) ?? ''} alt="" className="h-full w-full object-cover" />}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <p className="truncate text-xs font-medium text-[var(--ink-primary)]">{t.title}</p>
-                        {t.source === 'itunes' && (
-                          <span className="shrink-0 rounded border border-[var(--hairline)] px-1 py-0 text-[9px] uppercase tracking-wider text-[var(--ink-muted)]">
-                            30s
-                          </span>
-                        )}
-                      </div>
+                      <p className="truncate text-xs font-medium text-[var(--ink-primary)]">{t.title}</p>
                       <p className="truncate text-[11px] text-[var(--ink-muted)]">
                         {t.artist}
                         {t.durationSec ? ` · ${formatTime(t.durationSec)}` : ''}
@@ -308,10 +277,9 @@ export function QueuePanel() {
                     </div>
                   </motion.div>
                 );
-              }))}
+              })}
             </motion.section>
-            );
-          })()}
+          )}
         </AnimatePresence>
 
         {/* Up Next Queue with fluid Framer Motion reordering */}
