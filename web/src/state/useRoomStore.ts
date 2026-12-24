@@ -172,6 +172,7 @@ export interface RoomStoreState {
   clearDoodle: () => void;
   pinLyric: (lineTimeMs: number, text: string) => void;
   uploadAudio: (file: File) => Promise<UnifiedTrack>;
+  deleteUpload: (uploadId: string) => Promise<void>;
   searchTracks: (query: string) => Promise<UnifiedTrack[]>;
   fetchSuggestions: (track: UnifiedTrack) => Promise<void>;
   refreshSuggestions: () => Promise<void>;
@@ -1226,6 +1227,28 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       }
       const data = (await res.json()) as { track: UnifiedTrack };
       return data.track;
+    },
+
+    deleteUpload: async (uploadId) => {
+      const { code, token, authToken } = get();
+      if (!code) throw new Error('Join a room first.');
+      const roomToken = resolveRoomToken(code, token);
+      const res = await fetchWithTimeout(
+        apiUrl(`/api/rooms/${encodeURIComponent(code)}/uploads/${encodeURIComponent(uploadId)}`),
+        {
+          method: 'DELETE',
+          headers: {
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : roomToken ? { Authorization: `Bearer ${roomToken}` } : {}),
+            ...(roomToken ? { 'X-Room-Token': roomToken } : {}),
+          },
+        },
+      );
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? 'Could not delete uploaded track');
+      }
+      set((s) => ({ uploads: s.uploads.filter((u) => u.sourceTrackId !== uploadId && u.id !== uploadId) }));
+      get().pushToast({ title: 'Uploaded song deleted', subtitle: 'Freed storage on room disk', tone: 'neutral' });
     },
 
     searchTracks: async (query) => {

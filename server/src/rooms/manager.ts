@@ -650,6 +650,94 @@ export class RoomManager {
     this.broadcast(room, { type: 'uploads', uploads });
   }
 
+  async deleteUpload(
+    rawCode: string,
+    uploadId: string,
+    actor: { userId?: string | null; roomToken?: string | null },
+  ): Promise<void> {
+    const room = this.getRoom(rawCode);
+    if (!room) throw Object.assign(new Error('Room not found'), { statusCode: 404 });
+
+    const isOwnerOrHost = this.canManageRoom(room, actor);
+    const session = actor.roomToken ? room.members.get(room.tokens.get(actor.roomToken) ?? '') : undefined;
+    if (!isOwnerOrHost && !session) {
+      throw Object.assign(new Error('Valid room session required.'), { statusCode: 401 });
+    }
+    if (room.hostOnlyControl && !isOwnerOrHost) {
+      throw Object.assign(new Error('Only the host can delete uploaded tracks in Host Mode.'), { statusCode: 403 });
+    }
+
+    const removed = this.store.deleteUpload(room.code, uploadId);
+    if (!removed) throw Object.assign(new Error('Uploaded track not found'), { statusCode: 404 });
+
+    await this.storage.delete(removed.storageKey);
+    if (removed.artworkKey) {
+      await this.storage.delete(removed.artworkKey);
+    }
+
+    const targetTrackId = `up:${uploadId}`;
+    const by = session?.member.displayName ?? room.ownerName ?? 'Host';
+
+    // Scrub deleted upload from ballot nominations if present
+    const nextCandidates = room.ballot.candidates.filter((c) => c.track.id !== targetTrackId);
+    if (nextCandidates.length !== room.ballot.candidates.length) {
+      room.ballot = {
+        ...room.ballot,
+        candidates: nextCandidates,
+        lockedWinnerId: nextCandidates.some((c) => c.id === room.ballot.lockedWinnerId) ? room.ballot.lockedWinnerId : null,
+      };
+      this.broadcastBallot(room);
+    }
+
+    // Scrub deleted upload from queue and update current playback if needed
+    const oldIndex = room.queue.index;
+    const oldItems = room.queue.items;
+    const wasPlayingDeleted = room.playback.track?.id === targetTrackId;
+    let nextIndex = oldIndex;
+    const nextItems: UnifiedTrack[] = [];
+    for (let i = 0; i < oldItems.length; i++) {
+      const item = oldItems[i]!;
+      if (item.id === targetTrackId) {
+        if (i < oldIndex) nextIndex = Math.max(-1, nextIndex - 1);
+      } else {
+        nextItems.push(item);
+      }
+    }
+
+    if (nextItems.length !== oldItems.length || wasPlayingDeleted) {
+      if (wasPlayingDeleted) {
+        // After removing the playing index, nextIndex points at the subsequent track (if one exists)
+        const replacement = nextIndex >= 0 && nextIndex < nextItems.length ? nextItems[nextIndex]! : null;
+        if (!replacement) nextIndex = nextItems.length > 0 ? nextItems.length - 1 : -1;
+        room.queue = { seq: room.queue.seq + 1, index: replacement ? nextIndex : -1, items: nextItems };
+        const now = Date.now();
+        room.playback = {
+          seq: room.playback.seq + 1,
+          track: replacement,
+          queueSeq: room.queue.seq,
+          queueIndex: room.queue.index,
+          isPlaying: Boolean(replacement && room.playback.isPlaying),
+          positionMs: 0,
+          anchorMs: replacement && room.playback.isPlaying ? now + SYNC_CONSTANTS.PLAY_LEAD_MS : 0,
+          effectivePositionMs: 0,
+          updatedBy: by,
+          updatedAtMs: now,
+        };
+        this.broadcast(room, { type: 'queue', queue: room.queue });
+        this.sendState(room, now);
+        this.schedulePlaybackTimers(room);
+      } else {
+        room.queue = { seq: room.queue.seq + 1, index: nextIndex, items: nextItems };
+        room.playback = { ...room.playback, queueSeq: room.queue.seq, queueIndex: nextIndex };
+        this.broadcast(room, { type: 'queue', queue: room.queue });
+      }
+    }
+
+    this.broadcastUploads(room.code);
+    this.recordActivity(room, 'upload_delete', by, `deleted uploaded track "${removed.title}"`);
+    this.persistRoom(room);
+  }
+
   private skipNeeded(room: LiveRoom): number {
     const active = Math.max(1, this.connectedCount(room));
     return Math.max(1, Math.ceil(active / 2));

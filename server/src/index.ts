@@ -580,6 +580,28 @@ async function bootApp(): Promise<void> {
     }
   });
 
+  app.delete<{ Params: { code: string; id: string } }>('/api/rooms/:code/uploads/:id', async (req, reply) => {
+    const authHeader = String(req.headers.authorization ?? '');
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const xRoomToken = String(req.headers['x-room-token'] ?? '').trim();
+    const userAuth = getAuthUser(req.headers.authorization);
+    const roomToken = xRoomToken || (!userAuth ? bearer : '') || null;
+
+    try {
+      await rooms.deleteUpload(req.params.code, req.params.id, {
+        userId: userAuth?.user?.id ?? null,
+        roomToken,
+      });
+      return { ok: true };
+    } catch (err) {
+      const code = (err as { statusCode?: number }).statusCode ?? 400;
+      return reply.code(code).send({
+        error: 'delete_upload_failed',
+        message: err instanceof Error ? err.message : 'Could not delete uploaded song.',
+      });
+    }
+  });
+
   app.get<{ Params: { id: string } }>('/api/uploads/:id/stream', async (req, reply) => {
     const upload = store.getUpload(req.params.id);
     if (!upload) return reply.code(404).send({ error: 'not_found' });

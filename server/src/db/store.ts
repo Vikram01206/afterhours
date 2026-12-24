@@ -65,6 +65,7 @@ export interface RoomStore {
   saveUpload(upload: StoredUpload): void;
   getUpload(id: string): StoredUpload | null;
   listUploads(roomCode: string): StoredUpload[];
+  deleteUpload(roomCode: string, id: string): StoredUpload | null;
   saveMessage(roomCode: string, message: ChatMessage, maxKeep: number): void;
   listMessages(roomCode: string, limit: number): ChatMessage[];
   saveDoodle(roomCode: string, stroke: DoodleStroke, maxKeep: number): void;
@@ -386,6 +387,13 @@ export class SqliteRoomStore implements RoomStore {
       .prepare('SELECT * FROM room_uploads WHERE room_code = ? ORDER BY created_at_ms DESC')
       .all(roomCode) as Record<string, unknown>[];
     return rows.map((r) => this.mapUploadRow(r));
+  }
+
+  deleteUpload(roomCode: string, id: string): StoredUpload | null {
+    const existing = this.getUpload(id);
+    if (!existing || existing.roomCode !== roomCode) return null;
+    this.db.prepare('DELETE FROM room_uploads WHERE id = ? AND room_code = ?').run(id, roomCode);
+    return existing;
   }
 
   saveMessage(roomCode: string, message: ChatMessage, maxKeep: number): void {

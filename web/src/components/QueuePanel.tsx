@@ -11,6 +11,7 @@ import {
   Plus,
   Sparkle,
   SpinnerGap,
+  Trash,
   UploadSimple,
   X,
 } from '@phosphor-icons/react';
@@ -34,6 +35,7 @@ export function QueuePanel() {
   const sendControl = useRoomStore((s) => s.sendControl);
   const searchTracks = useRoomStore((s) => s.searchTracks);
   const uploadAudio = useRoomStore((s) => s.uploadAudio);
+  const deleteUpload = useRoomStore((s) => s.deleteUpload);
   const nominateTrack = useRoomStore((s) => s.nominateTrack);
   const pushToast = useRoomStore((s) => s.pushToast);
 
@@ -42,6 +44,7 @@ export function QueuePanel() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [deletingUploadId, setDeletingUploadId] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [addedIds, setAddedIds] = useState<Record<string, boolean>>({});
@@ -490,14 +493,43 @@ export function QueuePanel() {
                       {u.formatLabel} · {u.uploadedBy ?? 'Member'}
                     </p>
                   </div>
-                  <motion.button
-                    whileTap={{ scale: 0.92 }}
-                    type="button"
-                    onClick={() => handleQueueAdd(u)}
-                    className="rounded-full border border-[var(--hairline)] px-2 py-0.5 text-[10px] text-[var(--ink-secondary)] hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
-                  >
-                    Queue
-                  </motion.button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <motion.button
+                      whileTap={{ scale: 0.92 }}
+                      type="button"
+                      onClick={() => handleQueueAdd(u)}
+                      className="rounded-full border border-[var(--aura-border)] bg-[var(--aura-soft)] px-2.5 py-1 text-[10px] font-medium text-[var(--ink-primary)] hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
+                    >
+                      + Queue
+                    </motion.button>
+                    {!locked && (
+                      <motion.button
+                        whileTap={{ scale: 0.88 }}
+                        type="button"
+                        disabled={deletingUploadId === u.sourceTrackId}
+                        onClick={async () => {
+                          setUploadError(null);
+                          setDeletingUploadId(u.sourceTrackId);
+                          try {
+                            await deleteUpload(u.sourceTrackId);
+                          } catch (err) {
+                            setUploadError(err instanceof Error ? err.message : 'Unable to delete upload.');
+                          } finally {
+                            setDeletingUploadId(null);
+                          }
+                        }}
+                        title={`Delete ${u.title}`}
+                        aria-label={`Delete uploaded track ${u.title}`}
+                        className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--ink-muted)] transition hover:border-red-400/40 hover:bg-red-950/35 hover:text-red-300 disabled:opacity-45"
+                      >
+                        {deletingUploadId === u.sourceTrackId ? (
+                          <SpinnerGap size={12} className="animate-spin" />
+                        ) : (
+                          <Trash size={12} weight="light" />
+                        )}
+                      </motion.button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
