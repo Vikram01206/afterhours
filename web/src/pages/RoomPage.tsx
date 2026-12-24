@@ -102,6 +102,7 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
   const [showReactions, setShowReactions] = useState(false);
   const [showMobileAudio, setShowMobileAudio] = useState(false);
   const [showAmbient, setShowAmbient] = useState(false);
+  const [showMembers, setShowMembers] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [joinPromptName, setJoinPromptName] = useState(displayName || '');
   const [joinPromptPassword, setJoinPromptPassword] = useState('');
@@ -187,6 +188,7 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
         setShowReactions(false);
         setShowMobileAudio(false);
         setShowAmbient(false);
+        setShowMembers(false);
         setShowSettings(false);
         return;
       }
@@ -325,9 +327,11 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
             />
           )}
           {joinError && <p className="mt-2.5 text-xs text-red-300">{joinError}</p>}
+          {!joinError && error && <p className="mt-2.5 text-xs text-amber-300">{error}</p>}
           <button
             type="submit"
             disabled={joinBusy}
+            onClick={() => clearError()}
             className="mt-4 w-full rounded-full bg-[var(--brass)] py-2.5 text-xs font-semibold text-[#181411] transition hover:bg-[var(--brass-hover)] disabled:opacity-50"
           >
             {joinBusy ? 'Joining...' : 'Join Listening Room'}
@@ -460,7 +464,10 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setShowAmbient((v) => !v)}
+                onClick={() => {
+                  setShowAmbient((v) => !v);
+                  setShowMembers(false);
+                }}
                 className={`flex h-9 items-center gap-1.5 rounded-full border px-3 text-[11px] backdrop-blur-md transition lg:px-3.5 ${
                   ambientMode !== 'off'
                     ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
@@ -505,24 +512,120 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
               )}
             </div>
 
-            {/* Live Member Presence Avatar Stack */}
-            <div className="flex items-center -space-x-2" title={`${connectedMembers.length} listening now`}>
-              {connectedMembers.slice(0, 5).map((m) => (
-                <span
-                  key={m.memberId}
-                  title={`${m.displayName}${m.isHost ? ' (Host)' : ''}`}
-                  className={`flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#14110f] text-[11px] font-semibold text-[#efe7e2] ${
-                    m.isHost ? 'ring-1 ring-[var(--brass)]' : ''
-                  }`}
-                  style={{ backgroundColor: m.avatarColor }}
-                >
-                  {m.displayName.slice(0, 1).toUpperCase()}
-                </span>
-              ))}
-              {connectedMembers.length > 5 && (
-                <span className="font-mono-num flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#14110f] bg-[#261f1b] text-[10px] text-[var(--ink-secondary)]">
-                  +{connectedMembers.length - 5}
-                </span>
+            {/* Live Member Roster & Host Controls Popover */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMembers((v) => !v);
+                  setShowAmbient(false);
+                }}
+                className="flex items-center -space-x-2 rounded-full p-0.5 transition hover:opacity-90"
+                title={`${connectedMembers.length} listening — tap for members & host controls`}
+                aria-label="Room members and host controls"
+              >
+                {connectedMembers.slice(0, 5).map((m) => (
+                  <span
+                    key={m.memberId}
+                    className={`flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#14110f] text-[11px] font-semibold text-[#efe7e2] ${
+                      m.isHost ? 'ring-1 ring-[var(--brass)]' : ''
+                    }`}
+                    style={{ backgroundColor: m.avatarColor }}
+                  >
+                    {m.displayName.slice(0, 1).toUpperCase()}
+                  </span>
+                ))}
+                {connectedMembers.length > 5 && (
+                  <span className="font-mono-num flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#14110f] bg-[#261f1b] text-[10px] text-[var(--ink-secondary)]">
+                    +{connectedMembers.length - 5}
+                  </span>
+                )}
+              </button>
+
+              {showMembers && (
+                <div className="glass-pill absolute right-0 top-11 z-40 w-72 rounded-2xl p-3.5 space-y-3">
+                  <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--ink-muted)]">
+                      Listeners ({connectedMembers.length}/{maxMembers})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowMembers(false)}
+                      className="rounded-full p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                      aria-label="Close member list"
+                    >
+                      <X size={13} weight="light" />
+                    </button>
+                  </div>
+
+                  <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1 thin-scroll">
+                    {connectedMembers.map((m) => {
+                      const isMe = m.memberId === you?.memberId;
+                      return (
+                        <div key={m.memberId} className="flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 hover:bg-white/[0.04]">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold text-[#efe7e2]"
+                              style={{ backgroundColor: m.avatarColor }}
+                            >
+                              {m.displayName.slice(0, 1).toUpperCase()}
+                            </span>
+                            <span className="truncate text-xs text-[var(--ink-primary)]">
+                              {m.displayName}
+                              {isMe ? ' (You)' : ''}
+                            </span>
+                            {m.isHost && (
+                              <span className="rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-[var(--brass)]">
+                                Host
+                              </span>
+                            )}
+                          </div>
+                          {you?.isHost && !isMe && (
+                            <button
+                              type="button"
+                              onClick={() => sendControl({ action: 'kick', memberId: m.memberId })}
+                              className="shrink-0 rounded-full border border-red-400/25 px-2 py-0.5 text-[10px] text-red-300 transition hover:bg-red-950/40"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {you?.isHost && (
+                    <div className="space-y-1.5 border-t border-[var(--hairline)] pt-2.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--brass)]">
+                        Host Controls
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => sendControl({ action: 'setHostOnlyControl', enabled: !hostOnlyControl })}
+                          className={`rounded-xl border px-2.5 py-1.5 text-[11px] transition ${
+                            hostOnlyControl
+                              ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
+                              : 'border-[var(--hairline)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                          }`}
+                        >
+                          {hostOnlyControl ? 'Host Mode On' : 'Shared Mode'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => sendControl({ action: 'setDoodleLock', enabled: !doodleLocked })}
+                          className={`rounded-xl border px-2.5 py-1.5 text-[11px] transition ${
+                            doodleLocked
+                              ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
+                              : 'border-[var(--hairline)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                          }`}
+                        >
+                          {doodleLocked ? 'Doodle Locked' : 'Doodle Open'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>

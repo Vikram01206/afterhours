@@ -939,9 +939,15 @@ export class RoomManager {
       case 'report':
         return;
       case 'control': {
-        if (frame.action === 'setHostOnlyControl' || frame.action === 'kick') {
+        if (
+          frame.action === 'setHostOnlyControl' ||
+          frame.action === 'setDoodleLock' ||
+          frame.action === 'setCrossfade' ||
+          frame.action === 'setAutoplay' ||
+          frame.action === 'kick'
+        ) {
           if (!session.member.isHost) {
-            this.send(session.socket, { type: 'error', error: 'host_only', message: 'Only the host can do that.' });
+            this.send(session.socket, { type: 'error', error: 'host_only', message: 'Only the host can change host controls.' });
             return;
           }
         } else if (lockedForUser && frame.action !== 'queueAdd') {

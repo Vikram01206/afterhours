@@ -1,19 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
 import { PaperPlaneTilt } from '@phosphor-icons/react';
 import { useRoomStore } from '../state/useRoomStore';
-import type { ReactionSymbol } from '@afterhours/shared';
-
-const LOUNGE_EMOJIS: { emoji: string; label: string; reaction: ReactionSymbol }[] = [
-  { emoji: '🥃', label: 'Whiskey toast', reaction: 'toast' },
-  { emoji: '🔥', label: 'Heat', reaction: 'spark' },
-  { emoji: '🖤', label: 'Love', reaction: 'heart' },
-  { emoji: '✨', label: 'Vibe', reaction: 'spark' },
-  { emoji: '🎶', label: 'Melodic', reaction: 'note' },
-  { emoji: '👏', label: 'Encore', reaction: 'vinyl' },
-  { emoji: '🥂', label: 'Cheers', reaction: 'toast' },
-  { emoji: '🌙', label: 'After hours', reaction: 'moon' },
-];
 
 function formatClock(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -25,11 +12,9 @@ export function ChatPanel() {
   const myId = useRoomStore((s) => s.you?.memberId);
   const sendChat = useRoomStore((s) => s.sendChat);
   const sendTyping = useRoomStore((s) => s.sendTyping);
-  const sendReaction = useRoomStore((s) => s.sendReaction);
 
   const [draft, setDraft] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const typingTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -42,12 +27,6 @@ export function ChatPanel() {
     sendTyping(val.trim().length > 0);
     if (typingTimeout.current) clearTimeout(typingTimeout.current);
     typingTimeout.current = setTimeout(() => sendTyping(false), 2200);
-  };
-
-  const handleEmojiTap = (emoji: string, reaction: ReactionSymbol) => {
-    setDraft((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${emoji} `);
-    sendReaction(reaction);
-    inputRef.current?.focus();
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -80,7 +59,7 @@ export function ChatPanel() {
           <div className="flex h-full flex-col items-center justify-center px-4 text-center">
             <p className="font-serif-display text-lg text-[var(--ink-primary)]">Quiet lounge</p>
             <p className="mt-1 text-xs text-[var(--ink-muted)]">
-              Say hello, drop a memory about the song, or send a live emoji reaction.
+              Say hello, drop a memory about the song, or ask what should spin next.
             </p>
           </div>
         ) : (
@@ -116,39 +95,15 @@ export function ChatPanel() {
         <div ref={endRef} />
       </div>
 
-      {/* Dedicated Emoji Studio (Live Room Burst + Quick Insert) */}
-      <div className="rounded-2xl border border-[var(--aura-border)] bg-[rgba(18,10,11,0.55)] p-2.5">
-        <p className="mb-2 text-[9px] font-semibold uppercase tracking-[0.18em] text-[var(--brass)]">
-          Emoji Studio · Live Room Burst
-        </p>
-        <div className="grid grid-cols-8 gap-1.5">
-          {LOUNGE_EMOJIS.map(({ emoji, label, reaction }) => (
-            <motion.button
-              key={emoji}
-              whileHover={{ scale: 1.08 }}
-              whileTap={{ scale: 0.9 }}
-              type="button"
-              onClick={() => handleEmojiTap(emoji, reaction)}
-              title={`${label} (inserts & bursts)`}
-              aria-label={`Send ${label} emoji`}
-              className="flex h-9 items-center justify-center rounded-xl border border-[var(--hairline)] bg-white/[0.04] text-base transition hover:border-[var(--brass-border)] hover:bg-[var(--brass-soft)]"
-            >
-              {emoji}
-            </motion.button>
-          ))}
-        </div>
-      </div>
-
       <form
         onSubmit={handleSubmit}
         className="flex items-center gap-2 rounded-full border border-[var(--hairline)] bg-[rgba(18,12,11,0.72)] px-3.5 py-2 focus-within:border-[var(--brass-border)]"
       >
         <input
-          ref={inputRef}
           value={draft}
           onChange={(e) => handleChange(e.target.value)}
           maxLength={600}
-          placeholder="Message the room or tap an emoji..."
+          placeholder="Message the room..."
           className="flex-1 bg-transparent text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
         />
         <button
