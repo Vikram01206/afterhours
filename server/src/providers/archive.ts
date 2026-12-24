@@ -91,28 +91,39 @@ export class ArchiveProvider implements StreamProvider {
       if (!res.ok) return [];
       const data = (await res.json()) as { result?: ArchiveFileEntry[] };
       const allFiles = data.result ?? [];
-      const originals = allFiles.filter((f) => f.name?.toLowerCase().endsWith('.mp3') && f.source === 'original');
-      const pool = originals.length > 0 ? originals : allFiles.filter((f) => f.name?.toLowerCase().endsWith('.mp3'));
+      const allMp3 = allFiles.filter((f) => f.name?.toLowerCase().endsWith('.mp3'));
+      const originals = allMp3.filter((f) => f.source === 'original');
+      const pool = (
+        originals.length > 0
+          ? originals
+          : allMp3.filter((f) => !/_64kb\.mp3$/i.test(f.name ?? ''))
+      ).slice(0, 12);
 
       const tracks: UnifiedTrack[] = [];
-      for (const file of pool.slice(0, 3)) {
+      const seenKeys = new Set<string>();
+      for (const file of pool) {
         if (!file.name) continue;
         const durationSec = parseArchiveLength(file.length);
         // Skip tiny voice snippets or massive multi-hour continuous dumps without track splits
         if (durationSec !== null && (durationSec < 35 || durationSec > 1800)) continue;
         const sourceTrackId = `${identifier}::${file.name}`;
         if (sourceTrackId.length > 190) continue;
+        const trackTitle = file.title?.trim() || cleanFileTitle(file.name) || albumTitle || 'Archive Track';
+        const dedupeKey = `${identifier}::${trackTitle.toLowerCase()}`;
+        if (seenKeys.has(dedupeKey)) continue;
+        seenKeys.add(dedupeKey);
         tracks.push({
           id: `archive:${sourceTrackId}`,
           source: 'archive',
           sourceTrackId,
-          title: file.title?.trim() || cleanFileTitle(file.name) || albumTitle || 'Archive Track',
+          title: trackTitle,
           artist: file.artist?.trim() || file.creator?.trim() || fallbackArtist || 'Internet Archive',
           album: albumTitle,
           durationSec,
           artworkUrl: `${ARCHIVE_API}/services/img/${encodeURIComponent(identifier)}`,
           formatLabel: 'MP3 · Archive',
         });
+        if (tracks.length >= 3) break;
       }
       return tracks;
     } catch {

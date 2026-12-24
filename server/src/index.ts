@@ -99,7 +99,12 @@ const joinRoomSchema = z.object({
   password: z.string().max(64).optional(),
 });
 
-const app = Fastify({ logger: false, bodyLimit: 1024 * 1024, trustProxy: true });
+const app = Fastify({
+  logger: false,
+  bodyLimit: 1024 * 1024,
+  trustProxy: true,
+  routerOptions: { maxParamLength: 500 },
+});
 let initPromise: Promise<void> | null = null;
 
 function initApp(): Promise<void> {
