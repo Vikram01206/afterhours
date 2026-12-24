@@ -36,6 +36,7 @@ class DualDeckAudioEngine {
   private volume = 0.85;
   private muted = false;
   private lastHardSeekAtMs = 0;
+  private softSyncGraceUntilMs = 0;
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
   private isCrossfading = false;
   private fadeGains: { a: number; b: number } = { a: 1, b: 0 };
@@ -258,7 +259,9 @@ class DualDeckAudioEngine {
     try {
       await this.front.play();
       // Give the browser audio pipeline a brief cooldown before soft/hard sync reacts right after start
-      this.lastHardSeekAtMs = performance.now();
+      const now = performance.now();
+      this.lastHardSeekAtMs = now;
+      this.softSyncGraceUntilMs = now + 1500;
       return 'ok';
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
@@ -314,7 +317,7 @@ class DualDeckAudioEngine {
       return { driftMs: 0, rate: 1, mode: 'locked' };
     }
 
-    if (this.front.readyState < 2 || this.front.ended) {
+    if (this.front.readyState < 3 || this.front.seeking || this.front.ended) {
       return { driftMs: 0, rate: 1, mode: 'waiting' };
     }
 
@@ -322,6 +325,11 @@ class DualDeckAudioEngine {
     const driftMs = localMs - targetMs;
     const absDrift = Math.abs(driftMs);
     const nowPerf = performance.now();
+
+    if (nowPerf < this.softSyncGraceUntilMs) {
+      if (this.front.playbackRate !== 1) this.front.playbackRate = 1;
+      return { driftMs: Math.round(driftMs), rate: 1, mode: 'locked' };
+    }
 
     if (absDrift > SYNC_CONSTANTS.SOFT_SYNC_MAX_MS && nowPerf - this.lastHardSeekAtMs > SYNC_CONSTANTS.HARD_SYNC_COOLDOWN_MS) {
       this.lastHardSeekAtMs = nowPerf;

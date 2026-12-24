@@ -31,12 +31,12 @@ export class ServerClock {
   }
 
   /**
-   * True once at least 2 WS/clock samples are recorded OR a low-RTT sample (< 220ms) has arrived,
-   * preventing a noisy first cold-handshake packet from miscalibrating initial playback.
+   * True once at least 3 WS/clock samples are recorded OR 2 samples with low RTT (<= 220ms) have arrived,
+   * preventing a single noisy cold-handshake packet from miscalibrating initial playback.
    */
   get hasCalibrated(): boolean {
     if (this.offsetMs === null) return false;
-    return this.samples.length >= 2 || this.roundTripMs <= 220;
+    return this.samples.length >= 3 || (this.samples.length >= 2 && this.roundTripMs <= 220);
   }
 
   record(sentAtLocalMs: number, serverMs: number, receivedAtLocalMs: number): void {

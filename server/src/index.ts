@@ -15,7 +15,7 @@ import { parseFile } from 'music-metadata';
 import { z } from 'zod';
 import { SYNC_CONSTANTS, isStreamableTrackSource, type TrackSource } from '@afterhours/shared';
 import { SqliteRoomStore, uploadToUnifiedTrack } from './db/store.js';
-import { LocalDiskStorage, parseHttpRange } from './storage/adapter.js';
+import { createStorageFromEnv, parseHttpRange } from './storage/adapter.js';
 import { ProviderRegistry } from './providers/registry.js';
 import { LyricsService } from './lyrics/service.js';
 import { RoomManager } from './rooms/manager.js';
@@ -123,7 +123,7 @@ function initApp(): Promise<void> {
 async function bootApp(): Promise<void> {
 
   const store = new SqliteRoomStore(DB_PATH);
-  const storage = new LocalDiskStorage(UPLOAD_ROOT);
+  const { storage, kind: storageMode } = createStorageFromEnv(UPLOAD_ROOT);
   const providers = new ProviderRegistry();
   const lyrics = new LyricsService(store);
   const rooms = new RoomManager(store, storage, providers);
@@ -147,6 +147,7 @@ async function bootApp(): Promise<void> {
   app.get('/api/health', async () => ({
     ok: true,
     service: 'afterhours',
+    storage: storageMode,
     addonCount: providers.addon.enabled ? 'enabled' : 'none',
     serverMs: Date.now(),
   }));
@@ -563,14 +564,14 @@ async function bootApp(): Promise<void> {
           const imgMagic = sniffImageMagic(picBuf);
           if (imgMagic) {
             artworkKey = `uploads/${auth.room.code}/${uploadId}-cover${imgMagic.ext}`;
-            await storage.putBuffer(artworkKey, picBuf);
+            await storage.putBuffer(artworkKey, picBuf, imgMagic.mimeType);
           }
         }
       } catch {
         // Keep filename fallback if metadata parsing fails
       }
 
-      await storage.putBuffer(storageKey, fullBuf);
+      await storage.putBuffer(storageKey, fullBuf, detected.mimeType);
 
       const stored = {
         id: uploadId,
@@ -642,12 +643,12 @@ async function bootApp(): Promise<void> {
       reply.code(206);
       reply.header('Content-Range', `bytes ${range.start}-${range.end}/${stat.size}`);
       reply.header('Content-Length', String(len));
-      return reply.send(storage.createReadStream(upload.storageKey, range));
+      return reply.send(await storage.createReadStream(upload.storageKey, range));
     }
 
     reply.code(200);
     reply.header('Content-Length', String(stat.size));
-    return reply.send(storage.createReadStream(upload.storageKey));
+    return reply.send(await storage.createReadStream(upload.storageKey));
   });
 
   app.get<{ Params: { id: string } }>('/api/uploads/:id/artwork', async (req, reply) => {
@@ -663,7 +664,7 @@ async function bootApp(): Promise<void> {
     reply.header('Content-Type', mime);
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Cache-Control', 'private, max-age=86400');
-    return reply.send(storage.createReadStream(upload.artworkKey));
+    return reply.send(await storage.createReadStream(upload.artworkKey));
   });
 
   // ── Serve built frontend if present ─────────────────────────────────────

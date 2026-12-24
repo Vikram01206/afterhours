@@ -350,7 +350,9 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     // Load track if changed
     if (audioEngine.currentTrackId !== track.id) {
       audioEngine.loadTrack(track, state.crossfadeSec);
-      set({ playheadSec: state.playback.positionMs / 1000, durationSec: track.durationSec ?? 0 });
+      const initialNow = clock.serverNowMs();
+      const initialPosMs = initialNow !== null ? effectivePositionAt(state.playback, initialNow) : state.playback.positionMs;
+      set({ playheadSec: initialPosMs / 1000, durationSec: track.durationSec ?? 0 });
     }
 
     // Preload next track for smooth crossfade
