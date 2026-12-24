@@ -421,8 +421,12 @@ async function bootApp(): Promise<void> {
       }
 
       reply.code(upstream.status);
-      const rawCt = upstream.headers.get('content-type') ?? resolved.mimeType;
-      reply.header('Content-Type', rawCt === 'video/mp4' ? 'audio/mp4' : rawCt);
+      const rawCt = (upstream.headers.get('content-type') ?? resolved.mimeType).split(';')[0]?.trim().toLowerCase() ?? resolved.mimeType;
+      const normalizedCt =
+        rawCt === 'video/mp4' || rawCt === 'audio/x-m4p' || rawCt === 'audio/m4a' || rawCt === 'audio/x-m4a'
+          ? 'audio/mp4'
+          : rawCt;
+      reply.header('Content-Type', normalizedCt);
       reply.header('Accept-Ranges', upstream.headers.get('accept-ranges') ?? 'bytes');
       reply.header('X-Content-Type-Options', 'nosniff');
       const len = upstream.headers.get('content-length');
