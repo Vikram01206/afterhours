@@ -241,13 +241,49 @@ async function fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs
   }
 }
 
+export function hasHostToken(code: string): boolean {
+  return Boolean(readHostTokenMap()[code.toUpperCase()]);
+}
+
+function removeHostToken(code: string): void {
+  const upper = code.toUpperCase();
+  try {
+    const map = readHostTokenMap();
+    if (upper in map) {
+      delete map[upper];
+      localStorage.setItem(HOST_TOKENS_KEY, JSON.stringify(map));
+    }
+    const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as SavedSession | null;
+    if (saved?.code.toUpperCase() === upper) {
+      sessionStorage.removeItem(SESSION_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function readHostTokenMap(): Record<string, string> {
+  try {
+    const localRaw = localStorage.getItem(HOST_TOKENS_KEY);
+    if (localRaw) return JSON.parse(localRaw) as Record<string, string>;
+    const legacyRaw = sessionStorage.getItem(HOST_TOKENS_KEY);
+    if (legacyRaw) {
+      localStorage.setItem(HOST_TOKENS_KEY, legacyRaw);
+      return JSON.parse(legacyRaw) as Record<string, string>;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return {};
+}
+
 function resolveRoomToken(code: string, activeToken: string | null): string | null {
   if (activeToken) return activeToken;
   const upper = code.toUpperCase();
   try {
     const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null') as SavedSession | null;
     if (saved?.code.toUpperCase() === upper) return saved.token;
-    const hostMap = JSON.parse(sessionStorage.getItem(HOST_TOKENS_KEY) ?? '{}') as Record<string, string>;
+    const hostMap = readHostTokenMap();
     if (hostMap[upper]) return hostMap[upper]!;
   } catch {
     // Ignore storage read errors
@@ -656,9 +692,9 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     try {
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(saved));
       if (data.you.isHost) {
-        const hostMap = JSON.parse(sessionStorage.getItem(HOST_TOKENS_KEY) ?? '{}') as Record<string, string>;
+        const hostMap = readHostTokenMap();
         hostMap[data.code.toUpperCase()] = data.token;
-        sessionStorage.setItem(HOST_TOKENS_KEY, JSON.stringify(hostMap));
+        localStorage.setItem(HOST_TOKENS_KEY, JSON.stringify(hostMap));
       }
       localStorage.setItem(PROFILE_KEY, displayName);
     } catch {
@@ -811,9 +847,13 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       set({ lobbyLoading: true, lobbyError: null });
       try {
         const token = get().authToken;
-      const res = await fetchWithTimeout(apiUrl('/api/rooms'), {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+        const hostTokens = Object.values(readHostTokenMap()).filter(Boolean);
+        const res = await fetchWithTimeout(apiUrl('/api/rooms'), {
+          headers: {
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(hostTokens.length > 0 ? { 'X-Room-Tokens': hostTokens.join(',') } : {}),
+          },
+        });
         if (!res.ok) throw new Error('Unable to load listening rooms');
         const data = (await res.json()) as { rooms: RoomSummary[]; myRooms?: RoomSummary[] };
         set({ rooms: data.rooms, myRooms: data.myRooms ?? [], lobbyLoading: false });
@@ -915,7 +955,16 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         throw new Error(body?.message ?? `Could not update room (HTTP ${res.status})`);
       }
       const data = (await res.json()) as { room: RoomSummary };
-      if (get().code?.toUpperCase() === code.toUpperCase() && data?.room) {
+      const upper = code.toUpperCase();
+      if (data?.room) {
+        set((s) => ({
+          rooms: data.room.isPublic
+            ? [data.room, ...s.rooms.filter((r) => r.code !== upper)]
+            : s.rooms.filter((r) => r.code !== upper),
+          myRooms: s.myRooms.map((r) => (r.code === upper ? data.room : r)),
+        }));
+      }
+      if (get().code?.toUpperCase() === upper && data?.room) {
         set({
           roomName: data.room.name,
           roomDescription: data.room.description,
@@ -934,8 +983,9 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
     deleteRoom: async (code) => {
       const { authToken, token } = get();
+      const upper = code.toUpperCase();
       const roomToken = resolveRoomToken(code, token);
-      const res = await fetchWithTimeout(apiUrl(`/api/rooms/${encodeURIComponent(code.toUpperCase())}`), {
+      const res = await fetchWithTimeout(apiUrl(`/api/rooms/${encodeURIComponent(upper)}`), {
         method: 'DELETE',
         headers: {
           ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
@@ -946,10 +996,15 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
         throw new Error(body?.message ?? `Could not delete room (HTTP ${res.status})`);
       }
-      if (get().code?.toUpperCase() === code.toUpperCase()) {
+      removeHostToken(upper);
+      set((s) => ({
+        rooms: s.rooms.filter((r) => r.code.toUpperCase() !== upper),
+        myRooms: s.myRooms.filter((r) => r.code.toUpperCase() !== upper),
+      }));
+      if (get().code?.toUpperCase() === upper) {
         get().leaveRoom();
       }
-      get().pushToast({ title: 'Room deleted', subtitle: code.toUpperCase(), tone: 'neutral' });
+      get().pushToast({ title: 'Room deleted', subtitle: upper, tone: 'neutral' });
       void get().fetchRooms();
     },
 

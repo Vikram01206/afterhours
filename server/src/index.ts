@@ -129,7 +129,7 @@ async function bootApp(): Promise<void> {
       return cb(null, false);
     },
     methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Room-Token', 'Range'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Room-Token', 'X-Room-Tokens', 'Range'],
     credentials: true,
   });
   await app.register(multipart, {
@@ -210,7 +210,13 @@ async function bootApp(): Promise<void> {
   // ── Rooms CRUD & History ───────────────────────────────────────────────
   app.get('/api/rooms', async (req) => {
     const auth = getAuthUser(req.headers.authorization);
-    const { rooms: publicRooms, myRooms } = rooms.listRoomSummaries(auth?.user?.id ?? null);
+    const rawHostTokens = String(req.headers['x-room-tokens'] ?? '');
+    const hostTokens = rawHostTokens
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 40);
+    const { rooms: publicRooms, myRooms } = rooms.listRoomSummaries(auth?.user?.id ?? null, hostTokens);
     return { rooms: publicRooms, myRooms, serverMs: Date.now() };
   });
 

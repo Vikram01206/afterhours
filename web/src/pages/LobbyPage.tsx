@@ -1,11 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
-  Broadcast,
   LockSimple,
   PencilSimple,
-  Plus,
   SignOut,
   SpinnerGap,
   Trash,
@@ -14,8 +12,9 @@ import {
   VinylRecord,
 } from '@phosphor-icons/react';
 import type { RoomSummary } from '@afterhours/shared';
-import { useRoomStore } from '../state/useRoomStore';
+import { hasHostToken, useRoomStore } from '../state/useRoomStore';
 import { AuthModal } from '../components/AuthModal';
+import { HeroSalonArtwork } from '../components/HeroSalonArtwork';
 import { RoomSettingsModal, type RoomSettingsTarget } from '../components/RoomSettingsModal';
 import { resolveArtworkUrl } from '../config';
 
@@ -35,6 +34,7 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
   const joinRoom = useRoomStore((s) => s.joinRoom);
   const deleteRoom = useRoomStore((s) => s.deleteRoom);
 
+  const joinInputRef = useRef<HTMLInputElement | null>(null);
   const [joinCode, setJoinCode] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
@@ -46,7 +46,8 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
   const [openAccess, setOpenAccess] = useState(true);
   const [roomPassword, setRoomPassword] = useState('');
   const [maxMembers, setMaxMembers] = useState(25);
-  const [isPublic, setIsPublic] = useState(true);
+  // Rooms stay private by default unless the creator explicitly marks them Public
+  const [isPublic, setIsPublic] = useState(false);
   const [hostOnly, setHostOnly] = useState(false);
   const [passwordTarget, setPasswordTarget] = useState<{ code: string; name?: string } | null>(null);
   const [joinPassword, setJoinPassword] = useState('');
@@ -126,6 +127,7 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
       setRoomName('');
       setRoomDesc('');
       setRoomPassword('');
+      setIsPublic(false);
       onEnterRoom(created);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to create room.');
@@ -150,482 +152,513 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
 
   const featured = rooms[0] ?? null;
   const others = rooms.slice(1);
+  const canManageRoom = (room: RoomSummary) =>
+    Boolean((authUser && room.ownerUserId === authUser.id) || (!room.ownerUserId && hasHostToken(room.code)));
+
+  const openCreateModal = () => {
+    setFormError(null);
+    setIsPublic(false);
+    setShowCreate(true);
+  };
 
   return (
     <div className="relative min-h-[100dvh] w-full overflow-x-hidden">
-      <div className="ambient-mesh-fallback fixed inset-0 pointer-events-none" style={{ zIndex: 0 }} />
+      <div className="ambient-mesh-fallback pointer-events-none fixed inset-0" style={{ zIndex: 0 }} />
       <div className="grain-overlay" />
 
-      <div className="relative z-10 mx-auto max-w-[1340px] px-5 py-8 md:px-10 md:py-12">
-        {/* Elevated Brand Masthead */}
+      <div className="relative z-10">
+        {/* Full-Width Top Navigation Matching Approved Preview */}
         <motion.header
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
-          className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--hairline)] pb-8"
+          className="border-b border-[rgba(213,181,118,0.16)]"
         >
-          <div className="flex items-center gap-3.5">
-            <motion.div
-              whileHover={{ rotate: 45 }}
-              transition={SPRING}
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)] shadow-[inset_0_1px_0_rgba(255,250,244,0.12)]"
-            >
-              <VinylRecord size={20} weight="light" />
-            </motion.div>
-            <div>
-              <h1 className="brand-wordmark text-[26px] tracking-[0.16em] text-[var(--ink-primary)] md:text-[30px]">
-                AFTERHOURS
-              </h1>
-              <p className="mt-1 text-[10px] uppercase tracking-[0.22em] text-[var(--brass)]/80">
-                Private Listening Rooms
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            {!authUser ? (
-              <>
-                <label className="flex items-center gap-2 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.65)] px-3.5 py-2 backdrop-blur-md">
-                  <span className="text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">Guest</span>
-                  <input
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    maxLength={32}
-                    placeholder="Your name"
-                    className="w-24 bg-transparent text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none md:w-32"
-                  />
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => setShowAuth(true)}
-                  className="flex items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.65)] px-3.5 py-2 text-xs text-[var(--ink-primary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
-                >
-                  <UserCircle size={15} weight="light" />
-                  <span>Sign In</span>
-                </button>
-              </>
-            ) : (
-              <div className="flex items-center gap-2 rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] py-1 pl-1.5 pr-2.5 backdrop-blur-md">
-                <span
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-semibold text-[#efe7e2]"
-                  style={{ backgroundColor: authUser.avatarColor }}
-                >
-                  {authUser.displayName.slice(0, 1).toUpperCase()}
+          <div className="mx-auto flex max-w-[1340px] flex-wrap items-center justify-between gap-4 px-5 py-5 md:px-12">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[rgba(213,181,118,0.55)] bg-[rgba(213,181,118,0.05)] text-[var(--brass)]">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full border border-[rgba(213,181,118,0.3)]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--brass)]" />
                 </span>
-                <span className="text-xs font-medium text-[var(--ink-primary)]">{authUser.displayName}</span>
-                <button
-                  type="button"
-                  onClick={() => void logout()}
-                  title="Sign out"
-                  className="ml-1 rounded-full p-1 text-[var(--ink-secondary)] hover:text-[var(--brass)]"
-                >
-                  <SignOut size={13} weight="light" />
-                </button>
               </div>
-            )}
+              <div>
+                <h1 className="brand-wordmark text-[22px] tracking-[0.2em] text-[var(--ink-primary)] md:text-[25px]">
+                  AFTERHOURS
+                </h1>
+                <p className="mt-1 text-[9px] font-medium uppercase tracking-[0.24em] text-[var(--ink-muted)] md:text-[10px]">
+                  Private Listening Rooms
+                </p>
+              </div>
+            </div>
 
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.97 }}
-              type="button"
-              onClick={() => {
-                setFormError(null);
-                setShowCreate(true);
-              }}
-              className="group flex items-center gap-2.5 rounded-full bg-[var(--brass)] py-2 pl-5 pr-2 text-xs font-semibold text-[#181411] transition hover:bg-[var(--brass-hover)]"
-            >
-              <span>Create Room</span>
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#181411]/12 transition group-hover:translate-x-0.5">
-                <Plus size={13} weight="bold" />
-              </span>
-            </motion.button>
+            <div className="flex flex-wrap items-center gap-3 md:gap-5">
+              <a
+                href="#lobby-directory"
+                className="hidden text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--ink-secondary)] transition hover:text-[var(--brass)] sm:inline"
+              >
+                Our Story
+              </a>
+              <span aria-hidden="true" className="hidden h-3.5 w-px bg-[rgba(213,181,118,0.25)] sm:inline-block" />
+
+              {!authUser ? (
+                <>
+                  <label className="hidden items-center gap-2 rounded-full border border-[var(--hairline)] bg-[rgba(24,18,16,0.65)] px-3.5 py-2 backdrop-blur-md md:flex">
+                    <span className="text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">Guest</span>
+                    <input
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      maxLength={32}
+                      placeholder="Your name"
+                      className="w-24 bg-transparent text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowAuth(true)}
+                    className="flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[rgba(24,18,16,0.6)] px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--ink-primary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
+                  >
+                    <UserCircle size={15} weight="light" />
+                    <span>Sign In</span>
+                  </button>
+                </>
+              ) : (
+                <div className="flex items-center gap-2 rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] py-1 pl-1.5 pr-3 backdrop-blur-md">
+                  <span
+                    className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-semibold text-[#efe7e2]"
+                    style={{ backgroundColor: authUser.avatarColor }}
+                  >
+                    {authUser.displayName.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="text-xs font-medium text-[var(--ink-primary)]">{authUser.displayName}</span>
+                  <button
+                    type="button"
+                    onClick={() => void logout()}
+                    title="Sign out"
+                    className="ml-1 rounded-full p-1 text-[var(--ink-secondary)] hover:text-[var(--brass)]"
+                  >
+                    <SignOut size={13} weight="light" />
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="brass-cta min-h-[40px] rounded-full px-5 py-2.5 text-[11px] font-bold uppercase tracking-[0.14em]"
+              >
+                Create a Room
+              </button>
+            </div>
           </div>
         </motion.header>
 
-        {/* Asymmetric Editorial Hero + Quick Join */}
-        <section className="grid grid-cols-1 items-end gap-10 py-12 lg:grid-cols-12 lg:py-16">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, ease: [0.32, 0.72, 0, 1] }}
-            className="lg:col-span-7"
-          >
-            <span className="inline-flex items-center gap-2 rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-[var(--brass)]">
-              <Broadcast size={12} weight="light" />
-              Sub-300ms Synced Audio
-            </span>
-            <h2 className="font-serif-display mt-5 text-4xl leading-[1.04] tracking-tight text-[var(--ink-primary)] md:text-6xl">
-              Press play together,<br />
-              <span className="italic text-[var(--brass)]/95">even miles apart.</span>
-            </h2>
-            <p className="mt-4 max-w-[54ch] text-sm leading-relaxed text-[var(--ink-secondary)] md:text-base">
-              Curate private listening rooms with friends. Stream free tracks or drop your own
-              lossless audio — complete with Apple-style synced lyrics, saved song history, live
-              voting ballots, chat, and a shared doodle canvas.
-            </p>
-          </motion.div>
+        <div className="mx-auto max-w-[1340px] px-5 md:px-12">
+          {/* 50/50 Editorial Vintage Hollywood Split Hero */}
+          <section className="grid grid-cols-1 items-center gap-10 py-10 lg:grid-cols-12 lg:gap-14 lg:py-14">
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+              className="lg:col-span-5"
+            >
+              <span className="inline-flex items-center rounded-full border border-[rgba(213,181,118,0.4)] bg-[rgba(213,181,118,0.06)] px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--brass)]">
+                Your Night, In Sync
+              </span>
 
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.08, ease: [0.32, 0.72, 0, 1] }}
-            className="lg:col-span-5"
-          >
-            <div className="double-bezel rounded-[2rem]">
-              <div className="double-bezel-inner rounded-[calc(2rem-6px)] p-6">
-                <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">
-                  Join with a code
-                </p>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleJoin(joinCode);
+              <h2 className="font-serif-display mt-6 text-5xl leading-[0.95] tracking-tight text-[#f4ede2] sm:text-6xl xl:text-[5.15rem]">
+                Stay for the
+                <span className="mt-1 block italic text-[var(--brass)]">after hours.</span>
+              </h2>
+
+              <p className="mt-6 max-w-[40ch] text-base leading-relaxed text-[var(--ink-secondary)] md:text-lg">
+                A private room for the songs, stories, and people you want to keep close.
+              </p>
+
+              <div className="mt-8 flex flex-wrap items-center gap-6">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (myRooms[0]) {
+                      void handleJoin(myRooms[0].code, myRooms[0]);
+                    } else if (joinCode.trim()) {
+                      void handleJoin(joinCode);
+                    } else {
+                      openCreateModal();
+                    }
                   }}
-                  className="mt-3 flex items-center gap-2"
+                  className="brass-cta min-h-[46px] rounded-full px-7 py-3 text-[11px] font-bold uppercase tracking-[0.14em]"
                 >
-                  <input
-                    value={joinCode}
-                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="AFT-884"
-                    className="font-mono-num flex-1 rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.82)] px-4 py-2.5 text-sm uppercase tracking-[0.12em] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass-border)] focus:outline-none"
-                  />
-                  <motion.button
-                    whileTap={{ scale: 0.92 }}
-                    type="submit"
-                    disabled={busy}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)] transition hover:bg-[var(--brass)] hover:text-[#181411] disabled:opacity-50"
-                    aria-label="Join room"
-                  >
-                    {busy ? <SpinnerGap size={16} className="animate-spin" /> : <ArrowRight size={16} weight="light" />}
-                  </motion.button>
-                </form>
-                {formError && <p className="mt-2.5 text-xs text-red-300">{formError}</p>}
-                <p className="mt-3 text-[11px] text-[var(--ink-muted)]">
-                  {authUser ? (
-                    <>Signed in as <span className="text-[var(--brass)]">{authUser.displayName}</span> — rooms you create stay saved.</>
-                  ) : (
-                    <>
-                      Join instantly as <span className="text-[var(--ink-secondary)]">{effectiveName()}</span>, or{' '}
-                      <button type="button" onClick={() => setShowAuth(true)} className="text-[var(--brass)] underline underline-offset-2">
-                        sign in to save rooms
-                      </button>.
-                    </>
-                  )}
-                </p>
+                  Enter the Room
+                </button>
+                <a
+                  href="#lobby-directory"
+                  onClick={() => {
+                    setTimeout(() => joinInputRef.current?.focus(), 250);
+                  }}
+                  className="inline-flex items-center gap-2 border-b border-[rgba(213,181,118,0.42)] pb-1 text-sm font-medium text-[var(--ink-primary)] transition hover:border-[var(--brass)] hover:text-[var(--brass)]"
+                >
+                  <span>Explore the listening experience</span>
+                  <ArrowRight size={14} weight="light" className="text-[var(--brass)]" />
+                </a>
+              </div>
+            </motion.div>
+
+            <div className="lg:col-span-7">
+              <HeroSalonArtwork />
+            </div>
+          </section>
+
+          {/* Liquid-Glass Join By Code Bar */}
+          <section id="lobby-directory" className="pb-10">
+            <div className="glass-panel flex flex-wrap items-center justify-between gap-4 rounded-[1.5rem] px-5 py-4 md:px-7">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleJoin(joinCode);
+                }}
+                className="flex flex-1 flex-wrap items-center gap-3"
+              >
+                <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--brass)]">
+                  Join By Code
+                </span>
+                <input
+                  ref={joinInputRef}
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                  placeholder="VNY-E2B86E"
+                  className="font-mono-num min-h-[42px] w-48 rounded-xl border border-[rgba(213,181,118,0.24)] bg-[rgba(12,9,8,0.75)] px-4 py-2 text-sm uppercase tracking-[0.1em] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--brass)] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="flex min-h-[42px] items-center gap-2 rounded-full border border-[rgba(213,181,118,0.44)] bg-[rgba(213,181,118,0.14)] px-5 py-2 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--brass)] hover:text-[#17110c] disabled:opacity-50"
+                >
+                  {busy ? <SpinnerGap size={14} className="animate-spin" /> : <span>Step Inside</span>}
+                  <ArrowRight size={14} weight="light" />
+                </button>
+              </form>
+
+              <div className="flex flex-wrap items-center gap-2.5 rounded-full border border-[rgba(213,181,118,0.22)] bg-[rgba(213,181,118,0.06)] px-4 py-2 text-xs text-[var(--ink-secondary)]">
+                <LockSimple size={14} weight="light" className="text-[var(--brass)]" />
+                <span>New rooms stay Private by default — only invited guests see them</span>
               </div>
             </div>
-          </motion.div>
-        </section>
+            {formError && <p className="mt-2.5 px-2 text-xs text-red-300">{formError}</p>}
+          </section>
 
-        {/* My Saved Rooms (CRUD management) */}
-        {authUser && (
-          <section className="space-y-4 pb-12">
-            <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">My Saved Rooms</h3>
-              <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">{myRooms.length} saved</span>
-            </div>
+          {/* My Private & Saved Rooms (visible for signed-in users AND guest creators holding host tokens) */}
+          {(authUser || myRooms.length > 0) && (
+            <section className="space-y-4 pb-12">
+              <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
+                <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Your Private &amp; Saved Rooms</h3>
+                <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">{myRooms.length} owned</span>
+              </div>
 
-            {myRooms.length === 0 ? (
-              <p className="rounded-2xl border border-[var(--hairline)] bg-[rgba(24,20,17,0.45)] px-5 py-6 text-xs text-[var(--ink-muted)]">
-                Rooms you create while signed in are saved here forever with full song history, edit, and delete controls.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                <AnimatePresence>
-                  {myRooms.map((room) => (
-                    <motion.div
-                      key={room.code}
-                      layout
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.94 }}
-                      transition={SPRING}
-                      className="glass-panel flex flex-col justify-between gap-4 rounded-[1.6rem] p-5"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono-num text-[10px] tracking-[0.14em] text-[var(--brass)]">{room.code}</span>
-                            {!room.isPublic && (
-                              <span className="flex items-center gap-1 text-[10px] text-[var(--ink-muted)]">
-                                <LockSimple size={10} /> Private
+              {myRooms.length === 0 ? (
+                <p className="rounded-2xl border border-[var(--hairline)] bg-[rgba(24,18,16,0.45)] px-5 py-6 text-xs text-[var(--ink-muted)]">
+                  Rooms you create stay private to you here — invite friends anytime with your room code.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  <AnimatePresence>
+                    {myRooms.map((room) => (
+                      <motion.div
+                        key={room.code}
+                        layout
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, scale: 0.94 }}
+                        transition={SPRING}
+                        className="glass-panel flex flex-col justify-between gap-4 rounded-[1.5rem] p-5"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono-num text-[10px] tracking-[0.14em] text-[var(--brass)]">{room.code}</span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] ${
+                                  room.isPublic
+                                    ? 'border border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+                                    : 'border border-[rgba(213,181,118,0.3)] bg-[rgba(213,181,118,0.12)] text-[var(--brass)]'
+                                }`}
+                              >
+                                {room.isPublic ? 'Public' : 'Private'}
                               </span>
+                            </div>
+                            <h4 className="font-serif-display mt-1.5 truncate text-2xl text-[var(--ink-primary)]">{room.name}</h4>
+                            {room.description && (
+                              <p className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]">{room.description}</p>
                             )}
                           </div>
-                          <h4 className="font-serif-display mt-1 truncate text-2xl text-[var(--ink-primary)]">{room.name}</h4>
-                          {room.description && (
-                            <p className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]">{room.description}</p>
-                          )}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditTarget({
+                                  code: room.code,
+                                  name: room.name,
+                                  description: room.description,
+                                  isPublic: room.isPublic,
+                                  hasPassword: room.hasPassword,
+                                  hostOnlyControl: room.hostOnlyControl,
+                                  doodleLocked: room.doodleLocked,
+                                  autoplayEnabled: room.autoplayEnabled,
+                                  crossfadeSec: room.crossfadeSec,
+                                  maxMembers: room.maxMembers,
+                                })
+                              }
+                              title="Edit room"
+                              aria-label={`Edit ${room.name}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--ink-secondary)] transition hover:border-[var(--brass-border)] hover:bg-[var(--brass-soft)] hover:text-[var(--brass)]"
+                            >
+                              <PencilSimple size={14} weight="light" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(room)}
+                              title="Delete room"
+                              aria-label={`Delete ${room.name}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] text-[var(--ink-secondary)] transition hover:border-red-400/35 hover:bg-red-950/35 hover:text-red-300"
+                            >
+                              <Trash size={14} weight="light" />
+                            </button>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-1">
-                          <button
+
+                        <div className="flex items-center justify-between gap-3 border-t border-[var(--hairline)] pt-3">
+                          <span className="truncate text-xs text-[var(--ink-muted)]">
+                            {room.currentTrack ? `Last: ${room.currentTrack.title}` : `${room.memberCount} listening`}
+                          </span>
+                          <motion.button
+                            whileTap={{ scale: 0.94 }}
                             type="button"
-                            onClick={() =>
-                              setEditTarget({
-                                code: room.code,
-                                name: room.name,
-                                description: room.description,
-                                isPublic: room.isPublic,
-                                hasPassword: room.hasPassword,
-                                hostOnlyControl: room.hostOnlyControl,
-                                doodleLocked: room.doodleLocked,
-                                autoplayEnabled: room.autoplayEnabled,
-                                crossfadeSec: room.crossfadeSec,
-                                maxMembers: room.maxMembers,
-                              })
-                            }
-                            title="Edit room"
-                            className="rounded-full p-1.5 text-[var(--ink-muted)] hover:bg-[var(--brass-soft)] hover:text-[var(--brass)]"
+                            onClick={() => void handleJoin(room.code, room)}
+                            className="brass-cta shrink-0 rounded-full px-4 py-1.5 text-[11px] font-bold"
                           >
-                            <PencilSimple size={14} weight="light" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(room)}
-                            title="Delete room"
-                            className="rounded-full p-1.5 text-[var(--ink-muted)] hover:bg-red-950/35 hover:text-red-300"
-                          >
-                            <Trash size={14} weight="light" />
-                          </button>
+                            {room.hasPassword ? 'Unlock' : 'Enter'}
+                          </motion.button>
                         </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--hairline)]">
-                        <span className="truncate text-[11px] text-[var(--ink-muted)]">
-                          {room.currentTrack ? `Last: ${room.currentTrack.title}` : `${room.memberCount} listening`}
-                        </span>
-                        <motion.button
-                          whileTap={{ scale: 0.94 }}
-                          type="button"
-                          onClick={() => void handleJoin(room.code, room)}
-                          className="shrink-0 rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)] px-3.5 py-1 text-[11px] text-[var(--brass)] transition hover:bg-[var(--brass)] hover:text-[#181411]"
-                        >
-                          {room.hasPassword ? 'Unlock & Enter' : 'Enter'}
-                        </motion.button>
-                      </div>
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* Open Public Rooms */}
-        <section className="space-y-6 pb-16">
-          <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
-            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Open Rooms</h3>
-            <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">
-              {lobbyLoading && rooms.length === 0 ? 'Loading...' : `${rooms.length} live`}
-            </span>
-          </div>
-
-          {lobbyError && (
-            <div className="rounded-2xl border border-red-400/25 bg-red-950/20 px-4 py-3 text-xs text-red-200">
-              {lobbyError}
-            </div>
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                </div>
+              )}
+            </section>
           )}
 
-          {!lobbyLoading && rooms.length === 0 && (
-            <div className="double-bezel rounded-[2rem]">
-              <div className="double-bezel-inner flex flex-col items-center justify-center rounded-[calc(2rem-6px)] px-6 py-16 text-center">
+          {/* Open Public Rooms */}
+          <section className="space-y-6 pb-16">
+            <div className="flex items-center justify-between border-b border-[var(--hairline)] pb-3">
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Open Public Rooms</h3>
+              <span className="font-mono-num text-[11px] text-[var(--ink-muted)]">
+                {lobbyLoading && rooms.length === 0 ? 'Loading...' : `${rooms.length} live`}
+              </span>
+            </div>
+
+            {lobbyError && (
+              <div className="rounded-2xl border border-red-400/25 bg-red-950/20 px-4 py-3 text-xs text-red-200">
+                {lobbyError}
+              </div>
+            )}
+
+            {!lobbyLoading && rooms.length === 0 && (
+              <div className="glass-panel flex flex-col items-center justify-center rounded-[1.8rem] px-6 py-14 text-center">
                 <div className="vinyl-disc mb-5 flex h-16 w-16 items-center justify-center rounded-full">
                   <div className="h-5 w-5 rounded-full border border-[var(--brass-border)] bg-[var(--brass-soft)]" />
                 </div>
-                <p className="font-serif-display text-2xl text-[var(--ink-primary)]">No rooms spinning yet</p>
+                <p className="font-serif-display text-2xl text-[var(--ink-primary)]">No public rooms open yet</p>
                 <p className="mt-2 max-w-sm text-sm text-[var(--ink-secondary)]">
-                  Open the first listening room, share its code, and invite friends inside.
+                  Create a private room for friends, or opt a room into the public lobby anytime.
                 </p>
                 <button
                   type="button"
-                  onClick={() => setShowCreate(true)}
-                  className="mt-6 rounded-full bg-[var(--brass)] px-6 py-2.5 text-xs font-semibold text-[#181411] transition hover:bg-[var(--brass-hover)] active:scale-[0.98]"
+                  onClick={openCreateModal}
+                  className="brass-cta mt-6 rounded-full px-6 py-2.5 text-xs font-bold"
                 >
-                  Open a Room
+                  Create a Room
                 </button>
               </div>
-            </div>
-          )}
+            )}
 
-          {featured && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-              <div className="double-bezel group relative rounded-[2rem] text-left transition hover:border-[var(--brass-border)] lg:col-span-7">
-                <div className="double-bezel-inner relative flex h-full flex-col justify-between overflow-hidden rounded-[calc(2rem-6px)] p-7">
-                  <div className="flex items-start justify-between gap-4">
+            {featured && (
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                <div className="double-bezel group relative rounded-[2rem] text-left transition hover:border-[var(--brass-border)] lg:col-span-7">
+                  <div className="double-bezel-inner relative flex h-full flex-col justify-between overflow-hidden rounded-[calc(2rem-6px)] p-7">
+                    <div className="flex items-start justify-between gap-4">
+                      <button
+                        type="button"
+                        onClick={() => void handleJoin(featured.code, featured)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <span className="font-mono-num inline-flex items-center gap-1.5 text-[11px] tracking-[0.14em] text-[var(--brass)]">
+                          {featured.hasPassword && <LockSimple size={11} weight="fill" />}
+                          {featured.code} · {featured.hostOnlyControl ? 'Host Mode' : 'Shared Queue'}
+                        </span>
+                        <h4 className="font-serif-display mt-2 text-3xl text-[var(--ink-primary)]">
+                          {featured.name}
+                        </h4>
+                        <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                          {featured.description || `Hosted by ${featured.hostName}`}
+                        </p>
+                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {canManageRoom(featured) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditTarget({
+                                  code: featured.code,
+                                  name: featured.name,
+                                  description: featured.description,
+                                  isPublic: featured.isPublic,
+                                  hasPassword: featured.hasPassword,
+                                  hostOnlyControl: featured.hostOnlyControl,
+                                  doodleLocked: featured.doodleLocked,
+                                  autoplayEnabled: featured.autoplayEnabled,
+                                  crossfadeSec: featured.crossfadeSec,
+                                  maxMembers: featured.maxMembers,
+                                });
+                              }}
+                              title="Edit room"
+                              aria-label={`Edit ${featured.name}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.65)] text-[var(--ink-secondary)] transition hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
+                            >
+                              <PencilSimple size={14} weight="light" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeleteTarget(featured);
+                              }}
+                              title="Delete room"
+                              aria-label={`Delete ${featured.name}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.65)] text-[var(--ink-secondary)] transition hover:border-red-400/40 hover:text-red-300"
+                            >
+                              <Trash size={14} weight="light" />
+                            </button>
+                          </>
+                        )}
+                        <span className="flex items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.6)] px-3 py-1 text-[11px] text-[var(--ink-secondary)]">
+                          <UsersThree size={13} weight="light" className="text-[var(--brass)]" />
+                          <span className="font-mono-num">{featured.memberCount}</span>
+                        </span>
+                      </div>
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => void handleJoin(featured.code, featured)}
-                      className="min-w-0 flex-1 text-left"
+                      className="mt-10 flex w-full items-end justify-between gap-4 text-left"
                     >
-                      <span className="font-mono-num inline-flex items-center gap-1.5 text-[11px] tracking-[0.14em] text-[var(--brass)]">
-                        {featured.hasPassword && <LockSimple size={11} weight="fill" />}
-                        {featured.code} · {featured.hostOnlyControl ? 'Host Mode' : 'Shared Queue'}
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-[var(--hairline)] bg-[#231d19]">
+                          {featured.currentTrack?.artworkUrl ? (
+                            <img src={resolveArtworkUrl(featured.currentTrack.artworkUrl) ?? ''} alt="" className="h-full w-full object-cover" />
+                          ) : (
+                            <div className="vinyl-disc h-full w-full" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">
+                            {featured.isPlaying ? 'Now Spinning' : 'On Standby'}
+                          </p>
+                          <p className="truncate text-sm text-[var(--ink-primary)]">
+                            {featured.currentTrack?.title ?? 'Waiting for first track'}
+                          </p>
+                          <p className="truncate text-xs text-[var(--ink-muted)]">
+                            {featured.currentTrack?.artist ?? 'Enter to drop a song'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--brass-border)] text-[var(--brass)] transition group-hover:translate-x-0.5 group-hover:bg-[var(--brass)] group-hover:text-[#181411]">
+                        <ArrowRight size={15} weight="light" />
                       </span>
-                      <h4 className="font-serif-display mt-2 text-3xl text-[var(--ink-primary)]">
-                        {featured.name}
-                      </h4>
-                      <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-                        {featured.description || `Hosted by ${featured.hostName}`}
-                      </p>
                     </button>
-                    <div className="flex items-center gap-1.5">
-                      {(!featured.ownerUserId || featured.ownerUserId === authUser?.id) && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setEditTarget({
-                                code: featured.code,
-                                name: featured.name,
-                                description: featured.description,
-                                isPublic: featured.isPublic,
-                                hasPassword: featured.hasPassword,
-                                hostOnlyControl: featured.hostOnlyControl,
-                                doodleLocked: featured.doodleLocked,
-                                autoplayEnabled: featured.autoplayEnabled,
-                                crossfadeSec: featured.crossfadeSec,
-                                maxMembers: featured.maxMembers,
-                              });
-                            }}
-                            title="Edit room"
-                            aria-label={`Edit ${featured.name}`}
-                            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.65)] text-[var(--ink-secondary)] transition hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
-                          >
-                            <PencilSimple size={14} weight="light" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeleteTarget(featured);
-                            }}
-                            title="Delete room"
-                            aria-label={`Delete ${featured.name}`}
-                            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.65)] text-[var(--ink-secondary)] transition hover:border-red-400/40 hover:text-red-300"
-                          >
-                            <Trash size={14} weight="light" />
-                          </button>
-                        </>
-                      )}
-                      <span className="flex items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.6)] px-3 py-1 text-[11px] text-[var(--ink-secondary)]">
-                        <UsersThree size={13} weight="light" className="text-[var(--brass)]" />
-                        <span className="font-mono-num">{featured.memberCount}</span>
-                      </span>
-                    </div>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleJoin(featured.code)}
-                    className="mt-10 flex w-full items-end justify-between gap-4 text-left"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-[var(--hairline)] bg-[#231d19]">
-                        {featured.currentTrack?.artworkUrl ? (
-                          <img src={resolveArtworkUrl(featured.currentTrack.artworkUrl) ?? ''} alt="" className="h-full w-full object-cover" />
-                        ) : (
-                          <div className="vinyl-disc h-full w-full" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)]">
-                          {featured.isPlaying ? 'Now Spinning' : 'On Standby'}
-                        </p>
-                        <p className="truncate text-sm text-[var(--ink-primary)]">
-                          {featured.currentTrack?.title ?? 'Waiting for first track'}
-                        </p>
-                        <p className="truncate text-xs text-[var(--ink-muted)]">
-                          {featured.currentTrack?.artist ?? 'Enter to drop a song'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--brass-border)] text-[var(--brass)] transition group-hover:translate-x-0.5 group-hover:bg-[var(--brass)] group-hover:text-[#181411]">
-                      <ArrowRight size={15} weight="light" />
-                    </span>
-                  </button>
                 </div>
-              </div>
 
-              <div className="flex flex-col gap-4 lg:col-span-5">
-                {others.map((room, i) => (
-                  <motion.div
-                    key={room.code}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ ...SPRING, delay: Math.min(i * 0.04, 0.2) }}
-                    className="group glass-panel flex items-center justify-between gap-3 rounded-[1.5rem] px-5 py-4 transition hover:border-[var(--brass-border)]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void handleJoin(room.code, room)}
-                      className="min-w-0 flex-1 text-left"
+                <div className="flex flex-col gap-4 lg:col-span-5">
+                  {others.map((room, i) => (
+                    <motion.div
+                      key={room.code}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ ...SPRING, delay: Math.min(i * 0.04, 0.2) }}
+                      className="group glass-panel flex items-center justify-between gap-3 rounded-[1.5rem] px-5 py-4 transition hover:border-[var(--brass-border)]"
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono-num inline-flex items-center gap-1 text-[10px] tracking-[0.12em] text-[var(--brass)]">
-                          {room.hasPassword && <LockSimple size={10} weight="fill" />}
-                          {room.code}
-                        </span>
-                        <span className="text-[10px] text-[var(--ink-muted)]">· {room.memberCount} listening</span>
-                      </div>
-                      <p className="font-serif-display mt-1 truncate text-xl text-[var(--ink-primary)]">{room.name}</p>
-                      <p className="truncate text-xs text-[var(--ink-muted)]">
-                        {room.currentTrack ? `${room.currentTrack.title} — ${room.currentTrack.artist}` : room.description || `Hosted by ${room.hostName}`}
-                      </p>
-                    </button>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {(!room.ownerUserId || room.ownerUserId === authUser?.id) && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditTarget({
-                                code: room.code,
-                                name: room.name,
-                                description: room.description,
-                                isPublic: room.isPublic,
-                                hasPassword: room.hasPassword,
-                                hostOnlyControl: room.hostOnlyControl,
-                                doodleLocked: room.doodleLocked,
-                                autoplayEnabled: room.autoplayEnabled,
-                                crossfadeSec: room.crossfadeSec,
-                                maxMembers: room.maxMembers,
-                              })
-                            }
-                            title="Edit room"
-                            aria-label={`Edit ${room.name}`}
-                            className="rounded-full p-1.5 text-[var(--ink-muted)] hover:bg-[var(--brass-soft)] hover:text-[var(--brass)]"
-                          >
-                            <PencilSimple size={14} weight="light" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(room)}
-                            title="Delete room"
-                            aria-label={`Delete ${room.name}`}
-                            className="rounded-full p-1.5 text-[var(--ink-muted)] hover:bg-red-950/35 hover:text-red-300"
-                          >
-                            <Trash size={14} weight="light" />
-                          </button>
-                        </>
-                      )}
                       <button
                         type="button"
                         onClick={() => void handleJoin(room.code, room)}
-                        aria-label={`Enter ${room.name}`}
-                        className="rounded-full p-1.5 text-[var(--ink-muted)] transition hover:text-[var(--brass)]"
+                        className="min-w-0 flex-1 text-left"
                       >
-                        <ArrowRight size={15} weight="light" />
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-num inline-flex items-center gap-1 text-[10px] tracking-[0.12em] text-[var(--brass)]">
+                            {room.hasPassword && <LockSimple size={10} weight="fill" />}
+                            {room.code}
+                          </span>
+                          <span className="text-[10px] text-[var(--ink-muted)]">· {room.memberCount} listening</span>
+                        </div>
+                        <p className="font-serif-display mt-1 truncate text-xl text-[var(--ink-primary)]">{room.name}</p>
+                        <p className="truncate text-xs text-[var(--ink-muted)]">
+                          {room.currentTrack ? `${room.currentTrack.title} — ${room.currentTrack.artist}` : room.description || `Hosted by ${room.hostName}`}
+                        </p>
                       </button>
-                    </div>
-                  </motion.div>
-                ))}
+                      <div className="flex shrink-0 items-center gap-1">
+                        {canManageRoom(room) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditTarget({
+                                  code: room.code,
+                                  name: room.name,
+                                  description: room.description,
+                                  isPublic: room.isPublic,
+                                  hasPassword: room.hasPassword,
+                                  hostOnlyControl: room.hostOnlyControl,
+                                  doodleLocked: room.doodleLocked,
+                                  autoplayEnabled: room.autoplayEnabled,
+                                  crossfadeSec: room.crossfadeSec,
+                                  maxMembers: room.maxMembers,
+                                })
+                              }
+                              title="Edit room"
+                              aria-label={`Edit ${room.name}`}
+                              className="rounded-full p-1.5 text-[var(--ink-muted)] hover:bg-[var(--brass-soft)] hover:text-[var(--brass)]"
+                            >
+                              <PencilSimple size={14} weight="light" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(room)}
+                              title="Delete room"
+                              aria-label={`Delete ${room.name}`}
+                              className="rounded-full p-1.5 text-[var(--ink-muted)] hover:bg-red-950/35 hover:text-red-300"
+                            >
+                              <Trash size={14} weight="light" />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleJoin(room.code, room)}
+                          aria-label={`Enter ${room.name}`}
+                          className="rounded-full p-1.5 text-[var(--ink-muted)] transition hover:text-[var(--brass)]"
+                        >
+                          <ArrowRight size={15} weight="light" />
+                        </button>
+                      </div>
+                    </motion.div>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-        </section>
+            )}
+          </section>
+        </div>
       </div>
 
       {/* Create Room Modal */}
@@ -649,7 +682,7 @@ export function LobbyPage({ onEnterRoom }: { onEnterRoom: (code: string) => void
               aria-modal="true"
               aria-labelledby="create-room-title"
               onSubmit={handleCreate}
-              className="glass-pill w-full max-w-md rounded-[2rem] p-7"
+              className="glass-pill max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-[2rem] p-7 thin-scroll"
             >
               <span className="brand-wordmark text-[11px] text-[var(--brass)]">AFTERHOURS</span>
               <h3 id="create-room-title" className="font-serif-display mt-1.5 text-3xl text-[var(--ink-primary)]">

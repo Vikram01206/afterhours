@@ -445,10 +445,10 @@ export function QueuePanel() {
                           onClick={() => handleQueueAdd(t)}
                           title={isAdded ? 'Added to queue' : 'Add to queue'}
                           aria-label={`Add ${t.title} to queue`}
-                          className={`rounded-full border px-2 py-0.5 text-[10px] transition ${
+                          className={`rounded-full border px-2.5 py-1 text-[10px] font-medium transition ${
                             isAdded
                               ? 'border-[var(--brass)] bg-[var(--brass)] text-[#181411]'
-                              : 'border-[var(--hairline)] text-[var(--ink-secondary)] hover:border-[var(--brass-border)] hover:text-[var(--brass)]'
+                              : 'border-[var(--aura-border)] bg-[var(--aura-soft)] text-[var(--ink-primary)] hover:border-[var(--brass-border)] hover:text-[var(--brass)]'
                           }`}
                         >
                           {isAdded ? 'Added' : '+ Queue'}
@@ -523,10 +523,10 @@ export function QueuePanel() {
         role="button"
         tabIndex={0}
         onKeyDown={(e) => e.key === 'Enter' && fileRef.current?.click()}
-        className={`cursor-pointer rounded-2xl border border-dashed px-3.5 py-3 text-center transition ${
+        className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-4 py-3 text-center transition ${
           dragActive
             ? 'border-[var(--brass)] bg-[var(--brass-soft)]'
-            : 'border-[rgba(212,180,117,0.28)] bg-[var(--burgundy-soft)] hover:border-[var(--brass)]'
+            : 'border-[var(--aura-border)] bg-[var(--aura-soft)] hover:border-[var(--brass)]'
         }`}
       >
         <input

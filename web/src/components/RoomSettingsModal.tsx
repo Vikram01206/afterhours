@@ -143,7 +143,7 @@ export function RoomSettingsModal({
             aria-modal="true"
             aria-labelledby="room-settings-title"
             onSubmit={handleSave}
-            className="glass-pill relative w-full max-w-md rounded-[2rem] p-7"
+            className="glass-pill relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-[2rem] p-7 thin-scroll"
           >
             <button
               type="button"

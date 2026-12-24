@@ -287,7 +287,7 @@ export class RoomManager {
     };
   }
 
-  listRoomSummaries(ownerUserId?: string | null): { rooms: RoomSummary[]; myRooms: RoomSummary[] } {
+  listRoomSummaries(ownerUserId?: string | null, hostTokens: string[] = []): { rooms: RoomSummary[]; myRooms: RoomSummary[] } {
     const now = Date.now();
     const sorted = [...this.rooms.values()].sort((a, b) => {
       const ac = this.connectedCount(a);
@@ -296,9 +296,19 @@ export class RoomManager {
       return b.lastActiveAtMs - a.lastActiveAtMs;
     });
     const publicRooms = sorted.filter((r) => r.isPublic).slice(0, 24).map((r) => this.toSummary(r, now));
-    const myRooms = ownerUserId
-      ? sorted.filter((r) => r.ownerUserId === ownerUserId).map((r) => this.toSummary(r, now))
-      : [];
+    const tokenSet = new Set(hostTokens);
+    const myRooms = sorted
+      .filter((r) => {
+        if (ownerUserId && r.ownerUserId === ownerUserId) return true;
+        if (tokenSet.size === 0) return false;
+        for (const tok of tokenSet) {
+          const memberId = r.tokens.get(tok);
+          const session = memberId ? r.members.get(memberId) : undefined;
+          if (session?.member.isHost) return true;
+        }
+        return false;
+      })
+      .map((r) => this.toSummary(r, now));
     return { rooms: publicRooms, myRooms };
   }
 
@@ -460,7 +470,7 @@ export class RoomManager {
       code,
       name: roomName,
       description: (params.description?.trim() || '').slice(0, 160),
-      isPublic: params.isPublic ?? true,
+      isPublic: params.isPublic ?? false,
       passwordHash,
       ownerUserId: params.ownerUserId ?? null,
       ownerName: params.ownerName ?? null,

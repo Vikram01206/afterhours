@@ -379,32 +379,32 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
 
       {/* Main Content Container: locked 100dvh carousel on mobile, asymmetric grid on lg+ */}
       <div className="relative z-10 flex h-[100dvh] flex-col overflow-hidden px-3 pt-2.5 pb-[calc(82px+env(safe-area-inset-bottom))] lg:h-auto lg:min-h-[100dvh] lg:overflow-visible lg:px-7 lg:pt-5 lg:pb-28">
-        {/* Top Floating Minimal Header */}
+        {/* Top Floating Liquid-Glass Header */}
         <header className="flex shrink-0 items-center justify-between gap-2 pb-2 lg:flex-wrap lg:gap-3 lg:pb-4">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 lg:gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 lg:gap-3.5">
             <button
               type="button"
               onClick={() => {
                 leaveRoom();
                 onLeave();
               }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.6)] text-[var(--ink-secondary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--ink-primary)] lg:h-9 lg:w-9"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--aura-border)] bg-[rgba(24,14,15,0.62)] text-[var(--ink-secondary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--ink-primary)]"
               title="Leave room"
             >
               <ArrowLeft size={15} weight="light" />
             </button>
             <div className="min-w-0">
               <div className="flex items-baseline gap-2.5">
-                <span className="brand-wordmark hidden text-[11px] text-[var(--brass)] sm:inline">AFTERHOURS</span>
+                <span className="brand-wordmark hidden text-[11px] text-[var(--ink-secondary)] sm:inline">AFTERHOURS</span>
                 <h1 className="font-serif-display truncate text-xl leading-none text-[var(--ink-primary)] sm:text-2xl lg:text-3xl">
                   {roomName || 'Late Checkout'}
                 </h1>
               </div>
-              <div className="mt-0.5 flex flex-nowrap items-center gap-1.5 overflow-hidden text-[10px] text-[var(--ink-muted)] lg:mt-1 lg:gap-2 lg:text-[11px]">
+              <div className="mt-1 flex flex-nowrap items-center gap-2 overflow-hidden text-[10px] text-[var(--ink-muted)] lg:text-[11px]">
                 <button
                   type="button"
                   onClick={() => void handleCopyCode()}
-                  className="font-mono-num flex shrink-0 items-center gap-1 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.5)] px-2 py-0.5 text-[10px] tracking-[0.08em] text-[var(--brass)] transition hover:border-[var(--brass-border)]"
+                  className="font-mono-num flex shrink-0 items-center gap-1 rounded-full border border-[var(--aura-border)] bg-[rgba(24,14,15,0.56)] px-2.5 py-0.5 text-[10px] tracking-[0.08em] text-[var(--ink-primary)] transition hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
                   title="Copy invite link"
                 >
                   {copied ? <Check size={10} weight="bold" /> : <Copy size={10} weight="light" />}
@@ -429,9 +429,9 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
                 type="button"
                 onClick={() => setShowSettings(true)}
                 title="Edit or delete room"
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.62)] text-[var(--ink-secondary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--aura-border)] bg-[rgba(24,14,15,0.62)] text-[var(--ink-secondary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--brass)]"
               >
-                <SlidersHorizontal size={14} weight="light" />
+                <SlidersHorizontal size={15} weight="light" />
               </button>
             )}
 
@@ -440,18 +440,18 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
               <button
                 type="button"
                 onClick={() => sendControl({ action: 'setHostOnlyControl', enabled: !hostOnlyControl })}
-                className="flex h-8 items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.62)] px-2.5 text-[11px] text-[var(--ink-secondary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--brass)] lg:px-3"
+                className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--aura-border)] bg-[rgba(24,14,15,0.62)] px-3 text-[11px] text-[var(--ink-primary)] backdrop-blur-md transition hover:border-[var(--brass-border)] hover:text-[var(--brass)] lg:px-3.5"
                 title={hostOnlyControl ? 'Host Mode' : 'Shared Mode'}
               >
-                {hostOnlyControl ? <LockSimple size={12} weight="light" /> : <LockSimpleOpen size={12} weight="light" />}
+                {hostOnlyControl ? <LockSimple size={13} weight="light" /> : <LockSimpleOpen size={13} weight="light" />}
                 <span className="hidden md:inline">{hostOnlyControl ? 'Host Mode' : 'Shared Mode'}</span>
               </button>
             ) : (
               <span
-                className="flex h-8 items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.5)] px-2.5 text-[11px] text-[var(--ink-muted)] lg:px-3"
+                className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--aura-border)] bg-[rgba(24,14,15,0.5)] px-3 text-[11px] text-[var(--ink-secondary)] lg:px-3.5"
                 title={hostOnlyControl ? 'Host Controls' : 'Shared'}
               >
-                {hostOnlyControl ? <LockSimple size={12} weight="light" /> : <LockSimpleOpen size={12} weight="light" />}
+                {hostOnlyControl ? <LockSimple size={13} weight="light" /> : <LockSimpleOpen size={13} weight="light" />}
                 <span className="hidden md:inline">{hostOnlyControl ? 'Host Controls' : 'Shared'}</span>
               </span>
             )}
@@ -461,14 +461,14 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
               <button
                 type="button"
                 onClick={() => setShowAmbient((v) => !v)}
-                className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] backdrop-blur-md transition lg:px-3 ${
+                className={`flex h-9 items-center gap-1.5 rounded-full border px-3 text-[11px] backdrop-blur-md transition lg:px-3.5 ${
                   ambientMode !== 'off'
                     ? 'border-[var(--brass-border)] bg-[var(--brass-soft)] text-[var(--brass)]'
-                    : 'border-[var(--hairline)] bg-[rgba(24,20,17,0.62)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                    : 'border-[var(--aura-border)] bg-[rgba(24,14,15,0.62)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
                 title="Ambient sound"
               >
-                {ambientMode === 'rain' ? <CloudRain size={13} weight="light" /> : <VinylRecord size={13} weight="light" />}
+                {ambientMode === 'rain' ? <CloudRain size={14} weight="light" /> : <VinylRecord size={14} weight="light" />}
                 <span className="hidden md:inline">
                   {ambientMode === 'off' ? 'Ambient' : ambientMode === 'vinyl' ? 'Vinyl Hiss' : 'Night Rain'}
                 </span>
@@ -649,14 +649,14 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
             </div>
 
             <div className="mt-5 w-full max-w-[320px] text-center lg:mt-8 lg:max-w-[340px] lg:text-left">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[var(--hairline)] bg-[rgba(24,20,17,0.55)] px-2.5 py-0.5 text-[10px] uppercase tracking-[0.14em] text-[var(--brass)]">
-                {track ? track.formatLabel : 'Idle Room'}
+              <div className="inline-flex items-center gap-2 rounded-full border border-[var(--aura-border)] bg-[var(--aura-soft)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--ink-primary)]">
+                {track ? 'Now Playing' : 'Idle Room'}
               </div>
-              <h2 className="font-serif-display mt-2 truncate text-2xl leading-tight text-[var(--ink-primary)] sm:text-3xl">
+              <h2 className="font-serif-display mt-2.5 truncate text-3xl leading-tight text-[var(--ink-primary)] sm:text-4xl">
                 {track?.title ?? 'No track playing'}
               </h2>
               <p className="mt-1 truncate text-sm text-[var(--ink-secondary)]">
-                {track ? track.artist : 'Swipe to Lounge to queue or drop audio'}
+                {track ? `${track.artist} · ${track.formatLabel}` : 'Swipe to Lounge to queue or drop audio'}
               </p>
               {track?.uploadedBy && (
                 <p className="mt-1 text-[11px] text-[var(--ink-muted)]">Uploaded by {track.uploadedBy}</p>
@@ -698,7 +698,7 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
           <section className="flex h-full w-full shrink-0 snap-start snap-always px-0.5 lg:col-span-4 lg:h-auto lg:w-auto lg:px-0">
             <div className="glass-panel flex h-full w-full flex-col rounded-[1.75rem] p-3.5 sm:p-4 lg:min-h-[420px] lg:max-h-[calc(100dvh-195px)] lg:rounded-[2rem]">
               {/* Tactile Sliding-Pill Segmented Tab Switcher */}
-              <nav className="relative mb-2.5 grid grid-cols-5 gap-0.5 rounded-full border border-[var(--hairline)] bg-[rgba(18,15,13,0.65)] p-1 lg:mb-3">
+              <nav className="relative mb-3 grid grid-cols-5 gap-1 rounded-full border border-[var(--aura-border)] bg-[rgba(16,8,9,0.58)] p-1">
                 {(
                   [
                     { id: 'queue', label: 'Queue', icon: Queue, badge: upcomingCount },
@@ -713,15 +713,15 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
                     type="button"
                     onClick={() => setTab(id)}
                     title={pulseGreen ? tooltip : undefined}
-                    className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full py-1 text-[9px] transition-colors sm:flex-row sm:gap-1 sm:py-1.5 sm:text-[11px] ${
-                      tab === id ? 'text-[var(--brass)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                    className={`relative flex min-h-[36px] flex-col items-center justify-center gap-0.5 rounded-full py-1 text-[10px] transition-colors sm:flex-row sm:gap-1.5 sm:py-1.5 sm:text-[11px] ${
+                      tab === id ? 'font-semibold text-[var(--ink-primary)]' : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                     }`}
                   >
                     {tab === id && (
                       <motion.span
                         layoutId="room-rail-tab"
                         transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                        className="absolute inset-0 rounded-full bg-[var(--brass-soft)] ring-1 ring-[var(--brass-border)]"
+                        className="absolute inset-0 rounded-full bg-[var(--aura-tint)] ring-1 ring-[var(--aura-border)]"
                       />
                     )}
                     <Icon size={12} weight="light" className="relative z-10 shrink-0" />

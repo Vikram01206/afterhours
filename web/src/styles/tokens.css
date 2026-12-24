@@ -1,31 +1,38 @@
 @import "tailwindcss";
 
 :root {
-  /* Option 1 — Apple Music Dark Minimalism × Warm Vinyl Elegance (from Stitch) */
-  --bg-canvas: #120f0d;
-  --bg-elevated: #1a1512;
-  --glass-surface: rgba(24, 20, 17, 0.72);
-  --glass-strong: rgba(20, 16, 13, 0.86);
-  --glass-border: rgba(239, 231, 226, 0.09);
-  --glass-highlight: rgba(255, 250, 244, 0.08);
-  --hairline: rgba(239, 231, 226, 0.07);
+  /* Old Money Vintage Hollywood Noir × Liquid Glass + Dynamic Song Aura */
+  --bg-canvas: #14100e;
+  --bg-elevated: #1c1512;
+  --glass-surface: rgba(24, 16, 15, 0.62);
+  --glass-strong: rgba(20, 14, 12, 0.84);
+  --glass-border: rgba(242, 234, 225, 0.11);
+  --glass-highlight: rgba(255, 248, 236, 0.14);
+  --hairline: rgba(242, 234, 225, 0.09);
 
-  --ink-primary: #efe7e2;
-  --ink-secondary: #b5a9a0;
-  --ink-muted: #94877e;
+  --ink-primary: #f2eae1;
+  --ink-secondary: #cbbdb2;
+  --ink-muted: #9d8f84;
 
-  /* Singular restrained accent: Aged Brass / Champagne */
-  --brass: #d4b475;
-  --brass-hover: #e2c790;
-  --brass-soft: rgba(212, 180, 117, 0.13);
-  --brass-border: rgba(212, 180, 117, 0.28);
+  /* Burnished Champagne Brass (locked hardware & brand anchor) */
+  --brass: #d5b576;
+  --brass-hover: #e4c991;
+  --brass-soft: rgba(213, 181, 118, 0.15);
+  --brass-border: rgba(213, 181, 118, 0.44);
 
-  --burgundy-soft: rgba(145, 72, 68, 0.18);
+  /* Dynamic Song Aura (updated seamlessly from album art in MeshBackdrop) */
+  --aura-rgb: 145, 42, 52;
+  --aura-border: rgba(var(--aura-rgb), 0.42);
+  --aura-soft: rgba(var(--aura-rgb), 0.22);
+  --aura-tint: rgba(var(--aura-rgb), 0.34);
+  --aura-strong: rgba(var(--aura-rgb), 0.82);
+
+  --burgundy-soft: rgba(123, 27, 29, 0.26);
   --sage-soft: rgba(108, 140, 116, 0.18);
 
-  --font-serif: "Crimson Pro", Georgia, "Times New Roman", serif;
-  --font-sans: "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "Source Code Pro", ui-monospace, SFMono-Regular, monospace;
+  --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-vinyl: cubic-bezier(0.16, 1, 0.3, 1);
@@ -53,7 +60,7 @@ body {
 }
 
 ::selection {
-  background: rgba(212, 180, 117, 0.28);
+  background: rgba(213, 181, 118, 0.32);
   color: var(--ink-primary);
 }
 
@@ -69,9 +76,9 @@ body {
 .brand-wordmark {
   font-family: var(--font-serif);
   font-style: italic;
-  font-weight: 600;
+  font-weight: 500;
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.2em;
   line-height: 1;
 }
 
@@ -80,59 +87,85 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Liquid-Glass Refraction Surfaces */
+/* True Liquid-Glass Refraction Surfaces (tinted dynamically by current song aura) */
 .glass-panel {
-  background: var(--glass-surface);
-  backdrop-filter: blur(28px) saturate(140%);
-  -webkit-backdrop-filter: blur(28px) saturate(140%);
-  border: 1px solid var(--glass-border);
+  background: linear-gradient(180deg, rgba(255, 248, 238, 0.055) 0%, rgba(255, 248, 238, 0.01) 18%, transparent 100%),
+    rgba(22, 13, 13, 0.56);
+  backdrop-filter: blur(32px) saturate(155%);
+  -webkit-backdrop-filter: blur(32px) saturate(155%);
+  border: 1px solid var(--aura-border);
   box-shadow:
     inset 0 1px 0 var(--glass-highlight),
-    0 24px 60px -24px rgba(0, 0, 0, 0.55);
+    inset 0 0 28px rgba(var(--aura-rgb), 0.08),
+    0 24px 64px -24px rgba(0, 0, 0, 0.72);
+  transition: border-color 900ms ease, box-shadow 900ms ease;
 }
 
 .glass-pill {
-  background: var(--glass-strong);
-  backdrop-filter: blur(32px) saturate(155%);
-  -webkit-backdrop-filter: blur(32px) saturate(155%);
-  border: 1px solid var(--glass-border);
+  background: linear-gradient(180deg, rgba(255, 248, 238, 0.07) 0%, rgba(255, 248, 238, 0.01) 30%, transparent 100%),
+    rgba(19, 12, 12, 0.78);
+  backdrop-filter: blur(34px) saturate(165%);
+  -webkit-backdrop-filter: blur(34px) saturate(165%);
+  border: 1px solid var(--aura-border);
   box-shadow:
-    inset 0 1px 0 rgba(255, 250, 244, 0.11),
-    0 28px 64px -20px rgba(0, 0, 0, 0.72);
+    inset 0 1px 0 rgba(255, 248, 236, 0.16),
+    inset 0 0 20px rgba(var(--aura-rgb), 0.08),
+    0 20px 50px -18px rgba(0, 0, 0, 0.78);
+  transition: border-color 900ms ease, box-shadow 900ms ease;
+}
+
+/* Tactile Champagne Gold Hardware CTA */
+.brass-cta {
+  background: linear-gradient(180deg, #e2c58a 0%, #cca45e 100%);
+  color: #16100d;
+  border: 1px solid rgba(255, 242, 214, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 238, 0.55),
+    0 8px 24px -10px rgba(0, 0, 0, 0.65);
+  transition: transform 0.16s var(--ease-apple), filter 0.2s ease, box-shadow 0.2s ease;
+}
+
+.brass-cta:hover {
+  filter: brightness(1.06);
+}
+
+.brass-cta:active {
+  transform: translateY(1px) scale(0.985);
 }
 
 .double-bezel {
-  background: rgba(239, 231, 226, 0.035);
-  border: 1px solid rgba(239, 231, 226, 0.07);
   padding: 6px;
+  border: 1px solid var(--aura-border);
+  background: rgba(255, 246, 234, 0.025);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 236, 0.1),
+    0 28px 64px -22px rgba(0, 0, 0, 0.78);
+  transition: border-color 900ms ease;
 }
 
 .double-bezel-inner {
-  background: var(--bg-elevated);
-  border: 1px solid rgba(239, 231, 226, 0.05);
-  box-shadow: inset 0 1px 0 rgba(255, 250, 244, 0.06);
+  border: 1px solid rgba(242, 234, 225, 0.08);
+  background: radial-gradient(circle at 22% 18%, rgba(var(--aura-rgb), 0.16), rgba(18, 12, 11, 0.94));
 }
 
-/* Fixed non-scrolling subtle film grain overlay */
+/* Old-money fine analog film grain overlay (GPU pointer-events-none) */
 .grain-overlay {
   position: fixed;
   inset: 0;
-  z-index: 40;
   pointer-events: none;
-  opacity: 0.028;
-  background-image: radial-gradient(rgba(239, 231, 226, 0.9) 0.5px, transparent 0.5px);
-  background-size: 3px 3px;
+  z-index: 50;
+  opacity: 0.045;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
 }
 
-/* Ambient warm obsidian mesh fallback */
 .ambient-mesh-fallback {
   background:
-    radial-gradient(ellipse 65% 55% at 22% 42%, rgba(164, 114, 62, 0.17) 0%, transparent 70%),
-    radial-gradient(ellipse 50% 50% at 78% 28%, rgba(212, 180, 117, 0.09) 0%, transparent 65%),
-    radial-gradient(ellipse 60% 45% at 52% 88%, rgba(92, 62, 38, 0.14) 0%, transparent 70%);
+    radial-gradient(62% 58% at 18% 22%, rgba(123, 27, 29, 0.24), transparent 72%),
+    radial-gradient(56% 52% at 84% 72%, rgba(213, 181, 118, 0.11), transparent 74%),
+    radial-gradient(75% 75% at 50% 50%, #1d1010 0%, #14100e 100%);
 }
 
-/* Spinning vinyl grooves (from Stitch AfterhoursRoomDark) */
+/* Grooved vinyl disc + giant background vinyl watermark */
 @keyframes vinyl-spin {
   from {
     transform: rotate(0deg);
@@ -144,37 +177,71 @@ body {
 
 .vinyl-disc {
   background:
-    radial-gradient(circle at center, rgba(255, 250, 244, 0.05) 0%, rgba(255, 250, 244, 0) 20%),
-    repeating-radial-gradient(
-      circle at center,
-      rgba(239, 231, 226, 0.048) 0px,
-      rgba(239, 231, 226, 0.048) 1px,
-      transparent 1px,
-      transparent 5px
-    ),
-    radial-gradient(circle at 30% 25%, #2b241f 0%, #161210 62%, #0e0b09 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(239, 231, 226, 0.08),
-    0 24px 60px -18px rgba(0, 0, 0, 0.78);
+    radial-gradient(circle at center,
+      rgba(213, 181, 118, 0.85) 0 3px,
+      rgba(36, 18, 18, 0.96) 3px 23%,
+      rgba(213, 181, 118, 0.48) 23% 24%,
+      #100b0b 24% 100%),
+    repeating-radial-gradient(circle at center,
+      rgba(255, 245, 232, 0.05) 0 1px,
+      transparent 1px 4.5px);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72), inset 0 0 0 1px rgba(255, 245, 232, 0.08);
+}
+
+.vinyl-backdrop-rings {
+  background:
+    repeating-radial-gradient(circle at center,
+      rgba(242, 234, 225, 0.045) 0 1px,
+      transparent 1px 10px),
+    radial-gradient(circle at center, rgba(var(--aura-rgb), 0.12) 0 18%, transparent 65%);
 }
 
 .vinyl-spinning {
-  animation: vinyl-spin 26s linear infinite;
+  animation: vinyl-spin 18s linear infinite;
+}
+
+.vinyl-backdrop-spinning {
+  animation: vinyl-spin 52s linear infinite;
 }
 
 .vinyl-paused {
   animation-play-state: paused;
 }
 
-/* Reaction float choreography */
+/* Subtle rising candle/cigar smoke wisp */
+@keyframes smoke-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) translateX(0px) scale(0.95);
+  }
+  25% {
+    opacity: 0.42;
+  }
+  70% {
+    opacity: 0.24;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) translateX(5px) scale(1.1);
+  }
+}
+
+.smoke-wisp-1 {
+  animation: smoke-rise 7.5s ease-in-out infinite;
+}
+
+.smoke-wisp-2 {
+  animation: smoke-rise 9.5s ease-in-out 2.5s infinite;
+}
+
 @keyframes reaction-rise {
   0% {
     opacity: 0;
-    transform: translateY(16px) scale(0.75);
+    transform: translateY(16px) scale(0.8);
   }
   18% {
-    opacity: 1;
-    transform: translateY(-20px) scale(1.06);
+    opacity: 0.95;
+    transform: translateY(-14px) scale(1.06);
   }
   100% {
     opacity: 0;
@@ -186,13 +253,50 @@ body {
   animation: reaction-rise 2.4s var(--ease-vinyl) forwards;
 }
 
-/* Custom subtle range scrubber */
+/* Aura-reactive scrubbers */
 input[type="range"].brass-range {
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
   cursor: pointer;
   touch-action: none;
+}
+
+input[type="range"].brass-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(242, 234, 225, 0.16);
+}
+
+input[type="range"].brass-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -4.5px;
+  border-radius: 9999px;
+  background: var(--brass);
+  border: 1.5px solid rgba(20, 16, 14, 0.85);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  transition: transform 0.2s var(--ease-apple);
+}
+
+input[type="range"].brass-range:hover::-webkit-slider-thumb {
+  transform: scale(1.25);
+}
+
+input[type="range"].brass-range::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(242, 234, 225, 0.16);
+}
+
+input[type="range"].brass-range::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: var(--brass);
+  border: 1.5px solid rgba(20, 16, 14, 0.85);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -202,42 +306,6 @@ input[type="range"].brass-range {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
-}
-
-input[type="range"].brass-range::-webkit-slider-runnable-track {
-  height: 3px;
-  border-radius: 9999px;
-  background: rgba(239, 231, 226, 0.16);
-}
-
-input[type="range"].brass-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 11px;
-  height: 11px;
-  margin-top: -4px;
-  border-radius: 9999px;
-  background: var(--brass);
-  border: 1px solid rgba(18, 15, 13, 0.6);
-  transition: transform 0.2s var(--ease-apple);
-}
-
-input[type="range"].brass-range:hover::-webkit-slider-thumb {
-  transform: scale(1.25);
-}
-
-input[type="range"].brass-range::-moz-range-track {
-  height: 3px;
-  border-radius: 9999px;
-  background: rgba(239, 231, 226, 0.16);
-}
-
-input[type="range"].brass-range::-moz-range-thumb {
-  width: 11px;
-  height: 11px;
-  border-radius: 9999px;
-  background: var(--brass);
-  border: 1px solid rgba(18, 15, 13, 0.6);
 }
 
 /* Calm custom scrollbar */
@@ -251,16 +319,19 @@ input[type="range"].brass-range::-moz-range-thumb {
 }
 
 .thin-scroll::-webkit-scrollbar-thumb {
-  background: rgba(239, 231, 226, 0.12);
+  background: rgba(242, 234, 225, 0.14);
   border-radius: 9999px;
 }
 
 .thin-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(212, 180, 117, 0.32);
+  background: rgba(213, 181, 118, 0.42);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vinyl-spinning {
+  .vinyl-spinning,
+  .vinyl-backdrop-spinning,
+  .smoke-wisp-1,
+  .smoke-wisp-2 {
     animation: none;
   }
   .reaction-float {
