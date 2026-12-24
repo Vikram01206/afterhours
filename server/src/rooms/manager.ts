@@ -9,6 +9,7 @@ import {
   avatarColorFor,
   cleanRoomCode,
   effectivePositionAt,
+  isStreamableTrackSource,
   moveArrayItem,
   type BallotCandidate,
   type BallotState,
@@ -902,7 +903,7 @@ export class RoomManager {
 
   private sanitizeTrack(track: UnifiedTrack): UnifiedTrack | null {
     if (!track || typeof track.id !== 'string' || typeof track.title !== 'string') return null;
-    if (track.source !== 'youtube' && track.source !== 'addon' && track.source !== 'upload') return null;
+    if (track.source !== 'upload' && !isStreamableTrackSource(track.source)) return null;
     return {
       id: track.id.slice(0, 200),
       source: track.source,

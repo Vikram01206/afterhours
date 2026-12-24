@@ -146,7 +146,7 @@ const finiteNonNeg = z.number().finite().min(0).max(86_400_000);
 
 const trackSchema = z.object({
   id: z.string().min(1).max(200),
-  source: z.enum(['youtube', 'addon', 'upload']),
+  source: z.enum(['youtube', 'addon', 'upload', 'audius', 'itunes']),
   sourceTrackId: z.string().max(200),
   title: z.string().min(1).max(200),
   artist: z.string().max(180).default('Unknown Artist'),

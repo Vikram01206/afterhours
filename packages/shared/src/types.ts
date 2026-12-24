@@ -1,4 +1,8 @@
-export type TrackSource = 'youtube' | 'addon' | 'upload';
+export type TrackSource = 'youtube' | 'addon' | 'upload' | 'audius' | 'itunes';
+
+export function isStreamableTrackSource(source: TrackSource): source is Exclude<TrackSource, 'upload'> {
+  return source !== 'upload';
+}
 
 export interface UnifiedTrack {
   id: string;

@@ -13,7 +13,7 @@ import fastifyStatic from '@fastify/static';
 import { WebSocketServer } from 'ws';
 import { parseFile } from 'music-metadata';
 import { z } from 'zod';
-import { SYNC_CONSTANTS } from '@afterhours/shared';
+import { SYNC_CONSTANTS, isStreamableTrackSource, type TrackSource } from '@afterhours/shared';
 import { SqliteRoomStore, uploadToUnifiedTrack } from './db/store.js';
 import { LocalDiskStorage, parseHttpRange } from './storage/adapter.js';
 import { ProviderRegistry } from './providers/registry.js';
@@ -367,19 +367,24 @@ async function bootApp(): Promise<void> {
     }
   });
 
+  const asStreamableSource = (s: string): Exclude<TrackSource, 'upload'> | null =>
+    s === 'youtube' || s === 'addon' || s === 'audius' || s === 'itunes' ? s : null;
+
   app.get<{ Params: { source: string; id: string } }>('/api/related/:source/:id', async (req, reply) => {
     if (!limiter.allow(`related:${req.ip}`, 30, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
-    if (req.params.source !== 'youtube' && req.params.source !== 'addon') return { tracks: [] };
-    const tracks = await providers.getRelated(req.params.source, req.params.id);
+    const source = asStreamableSource(req.params.source);
+    if (!source || !isStreamableTrackSource(source)) return { tracks: [] };
+    const tracks = await providers.getRelated(source, req.params.id);
     return { tracks };
   });
 
   // ── Proxied Streaming (zero CORS, HTTP Range pass-through, 403 retry) ───
   app.get<{ Params: { source: string; id: string } }>('/api/stream/:source/:id', async (req, reply) => {
-    const { source, id } = req.params;
-    if (source !== 'youtube' && source !== 'addon') {
+    const source = asStreamableSource(req.params.source);
+    const { id } = req.params;
+    if (!source) {
       return reply.code(400).send({ error: 'invalid_source', message: 'Unsupported stream source.' });
     }
     if (!limiter.allow(`stream:${req.ip}`, 90, 60_000)) {

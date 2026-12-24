@@ -15,7 +15,7 @@ import {
   UploadSimple,
   X,
 } from '@phosphor-icons/react';
-import { formatTime, type UnifiedTrack } from '@afterhours/shared';
+import { formatTime, isStreamableTrackSource, type UnifiedTrack } from '@afterhours/shared';
 import { useRoomStore } from '../state/useRoomStore';
 import { resolveArtworkUrl } from '../config';
 
@@ -118,10 +118,10 @@ export function QueuePanel() {
   const startIdx = allEligibleSuggestions.length > 0 ? (suggestionsPage * pageSize) % allEligibleSuggestions.length : 0;
   const filteredSuggestions = allEligibleSuggestions.slice(startIdx, startIdx + pageSize);
   const canSuggest = Boolean(
-    (playbackTrack && (playbackTrack.source === 'youtube' || playbackTrack.source === 'addon')) ||
+    (playbackTrack && isStreamableTrackSource(playbackTrack.source)) ||
       allEligibleSuggestions.length > 0 ||
-      history.some((h) => h.track.source === 'youtube' || h.track.source === 'addon') ||
-      queue.items.some((t) => t.source === 'youtube' || t.source === 'addon'),
+      history.some((h) => isStreamableTrackSource(h.track.source)) ||
+      queue.items.some((t) => isStreamableTrackSource(t.source)),
   );
 
   return (

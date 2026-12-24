@@ -6,6 +6,7 @@ import {
   SYNC_CONSTANTS,
   ServerClock,
   effectivePositionAt,
+  isStreamableTrackSource,
   msUntilAnchor,
   type AuthResponse,
   type AuthUser,
@@ -362,7 +363,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       lastFetchedLyricsTrackId = track.id;
       void state.fetchLyricsFor(track);
     }
-    if ((track.source === 'youtube' || track.source === 'addon') && lastFetchedSuggestionsTrackId !== track.id) {
+    if (isStreamableTrackSource(track.source) && lastFetchedSuggestionsTrackId !== track.id) {
       lastFetchedSuggestionsTrackId = track.id;
       void state.fetchSuggestions(track);
     }
@@ -1287,7 +1288,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     },
 
     fetchSuggestions: async (track) => {
-      if (track.source !== 'youtube' && track.source !== 'addon') return;
+      if (!isStreamableTrackSource(track.source)) return;
       set({ suggestionsLoading: true, suggestionsForTrackId: track.id, suggestionsPage: 0 });
       try {
         const res = await fetch(apiUrl(`/api/related/${track.source}/${encodeURIComponent(track.sourceTrackId)}`));
@@ -1319,13 +1320,13 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       }
 
       const candidateSeed =
-        filtered.find((t) => (t.source === 'youtube' || t.source === 'addon') && t.id !== state.suggestionsForTrackId) ??
-        (playback.track && (playback.track.source === 'youtube' || playback.track.source === 'addon') ? playback.track : null) ??
-        history.map((h) => h.track).find((t) => t.source === 'youtube' || t.source === 'addon') ??
-        queue.items.find((t) => t.source === 'youtube' || t.source === 'addon') ??
+        filtered.find((t) => isStreamableTrackSource(t.source) && t.id !== state.suggestionsForTrackId) ??
+        (playback.track && isStreamableTrackSource(playback.track.source) ? playback.track : null) ??
+        history.map((h) => h.track).find((t) => isStreamableTrackSource(t.source)) ??
+        queue.items.find((t) => isStreamableTrackSource(t.source)) ??
         null;
 
-      if (!candidateSeed || (candidateSeed.source !== 'youtube' && candidateSeed.source !== 'addon')) {
+      if (!candidateSeed || !isStreamableTrackSource(candidateSeed.source)) {
         set({ suggestionsPage: 0 });
         return;
       }
