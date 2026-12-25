@@ -28,8 +28,16 @@ import {
   type WsServerFrame,
 } from '@afterhours/shared';
 import { audioEngine, type SyncTelemetry } from '../audio/engine';
+import { youtubeEmbed } from '../audio/youtubeEmbed';
 import { ambientBed, type AmbientMode } from '../audio/ambient';
 import { apiUrl, wsUrl } from '../config';
+
+function isEmbedTrack(track: UnifiedTrack | null | undefined, youtubeMode: 'stream' | 'embed'): boolean {
+  return Boolean(track && track.source === 'youtube' && youtubeMode === 'embed');
+}
+
+const DEFAULT_YOUTUBE_MODE: 'stream' | 'embed' =
+  typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app') ? 'embed' : 'stream';
 
 const PROFILE_KEY = 'afterhours:displayName';
 const SESSION_KEY = 'afterhours:session';
@@ -119,6 +127,7 @@ export interface RoomStoreState {
   error: string | null;
 
   // Local audio player state
+  youtubeMode: 'stream' | 'embed';
   audioStatus: 'idle' | 'loading' | 'playing' | 'paused' | 'error';
   audioError: string | null;
   playheadSec: number;
@@ -321,22 +330,65 @@ function disconnectSocket(): void {
 }
 
 export const useRoomStore = create<RoomStoreState>()((set, get) => {
+  const refreshBackendCapabilities = () => {
+    void fetch(apiUrl('/api/health'))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { youtubeMode?: string } | null) => {
+        if (data?.youtubeMode === 'embed' || data?.youtubeMode === 'stream') {
+          set({ youtubeMode: data.youtubeMode });
+        }
+      })
+      .catch(() => {
+        // Keep current capability mode if offline
+      });
+  };
+
   // Bind audio engine callbacks and dynamic live target clock provider once
   audioEngine.setTargetPositionProvider(() => {
     const s = get();
-    if (!s.code || !s.playback.track) return null;
+    if (!s.code || !s.playback.track || isEmbedTrack(s.playback.track, s.youtubeMode)) return null;
     const now = clock.serverNowMs();
     if (now === null) return null;
     return effectivePositionAt(s.playback, now) / 1000;
   });
   audioEngine.onTimeUpdate = (sec, dur) => {
-    set((s) => ({
+    const s = get();
+    if (isEmbedTrack(s.playback.track, s.youtubeMode)) return;
+    set((cur) => ({
       playheadSec: sec,
-      durationSec: dur > 0 ? dur : s.playback.track?.durationSec ?? s.durationSec,
+      durationSec: dur > 0 ? dur : cur.playback.track?.durationSec ?? cur.durationSec,
     }));
   };
   audioEngine.onStatusChange = (status, error) => {
+    const s = get();
+    if (isEmbedTrack(s.playback.track, s.youtubeMode)) return;
+    if (status === 'error' && s.playback.track?.source === 'youtube' && error && /not a bot/i.test(error)) {
+      // Auto-recover into sanctioned browser YouTube IFrame playback when server stream is bot-gated
+      set({ youtubeMode: 'embed', audioError: null });
+      alignAudioWithRoom();
+      return;
+    }
     set({ audioStatus: status, audioError: error ?? null });
+  };
+
+  youtubeEmbed.onTimeUpdate = (sec, dur) => {
+    const s = get();
+    if (!isEmbedTrack(s.playback.track, s.youtubeMode)) return;
+    set((cur) => ({
+      playheadSec: sec,
+      durationSec: dur > 0 ? dur : cur.playback.track?.durationSec ?? cur.durationSec,
+    }));
+  };
+  youtubeEmbed.onStatusChange = (status, error) => {
+    const s = get();
+    if (!isEmbedTrack(s.playback.track, s.youtubeMode)) return;
+    set({ audioStatus: status, audioError: error ?? null });
+  };
+  youtubeEmbed.onAutoplayBlocked = () => {
+    const s = get();
+    if (isEmbedTrack(s.playback.track, s.youtubeMode) && s.playback.isPlaying && !s.locallyPaused) {
+      set({ autoplayBlocked: true });
+    }
   };
 
   function alignAudioWithRoom(): void {
@@ -344,21 +396,34 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     const track = state.playback.track;
     if (!state.code || !track) {
       audioEngine.reset();
+      youtubeEmbed.reset();
       return;
     }
 
-    // Load track if changed
-    if (audioEngine.currentTrackId !== track.id) {
-      audioEngine.loadTrack(track, state.crossfadeSec);
+    const useEmbed = isEmbedTrack(track, state.youtubeMode);
+    if (useEmbed) {
+      audioEngine.reset();
+      youtubeEmbed.setVolume(state.volume, state.muted);
       const initialNow = clock.serverNowMs();
       const initialPosMs = initialNow !== null ? effectivePositionAt(state.playback, initialNow) : state.playback.positionMs;
-      set({ playheadSec: initialPosMs / 1000, durationSec: track.durationSec ?? 0 });
-    }
+      if (youtubeEmbed.currentTrackId !== track.id) {
+        youtubeEmbed.loadTrack(track, initialPosMs / 1000);
+        set({ playheadSec: initialPosMs / 1000, durationSec: track.durationSec ?? 0 });
+      }
+    } else {
+      youtubeEmbed.reset();
+      if (audioEngine.currentTrackId !== track.id) {
+        audioEngine.loadTrack(track, state.crossfadeSec);
+        const initialNow = clock.serverNowMs();
+        const initialPosMs = initialNow !== null ? effectivePositionAt(state.playback, initialNow) : state.playback.positionMs;
+        set({ playheadSec: initialPosMs / 1000, durationSec: track.durationSec ?? 0 });
+      }
 
-    // Preload next track for smooth crossfade
-    const nextIdx = state.queue.index + 1;
-    const nextTrack = nextIdx >= 0 && nextIdx < state.queue.items.length ? state.queue.items[nextIdx] : null;
-    audioEngine.preloadNext(nextTrack ?? null);
+      // Preload next track for smooth crossfade on native audio sources
+      const nextIdx = state.queue.index + 1;
+      const nextTrack = nextIdx >= 0 && nextIdx < state.queue.items.length ? state.queue.items[nextIdx] : null;
+      audioEngine.preloadNext(nextTrack && !isEmbedTrack(nextTrack, state.youtubeMode) ? nextTrack : null);
+    }
 
     // Fetch lyrics & non-autoplaying suggestions when track changes
     if (lastFetchedLyricsTrackId !== track.id) {
@@ -371,13 +436,14 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     }
 
     if (state.locallyPaused) {
-      audioEngine.pause();
+      if (useEmbed) youtubeEmbed.pause();
+      else audioEngine.pause();
       return;
     }
 
     const syncedNow = clock.serverNowMs();
     if (state.playback.isPlaying && (!clock.hasCalibrated || syncedNow === null)) {
-      // Wait for initial 2-sample / low-RTT NTP lock before starting live playback on join
+      // Wait for initial NTP lock before starting live playback on join
       return;
     }
     const serverNow = syncedNow ?? Date.now();
@@ -389,8 +455,13 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         anchorTimer = null;
         pendingAnchorKey = null;
       }
-      audioEngine.pause();
-      audioEngine.applyHybridSync(targetMs, false);
+      if (useEmbed) {
+        youtubeEmbed.pause();
+        youtubeEmbed.applyHybridSync(targetMs, false);
+      } else {
+        audioEngine.pause();
+        audioEngine.applyHybridSync(targetMs, false);
+      }
       set({ playheadSec: targetMs / 1000 });
       return;
     }
@@ -402,7 +473,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       const key = `${state.playback.seq}:${state.playback.anchorMs}`;
       if (pendingAnchorKey === key && anchorTimer) return;
       pendingAnchorKey = key;
-      audioEngine.seekToSec(targetMs / 1000);
+      if (useEmbed) youtubeEmbed.seekToSec(targetMs / 1000);
+      else audioEngine.seekToSec(targetMs / 1000);
       if (state.telemetry.mode !== 'waiting') {
         set({ telemetry: { driftMs: 0, rate: 1, mode: 'waiting' } });
       }
@@ -412,11 +484,30 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         pendingAnchorKey = null;
         const latest = get();
         if (latest.playback.isPlaying && !latest.locallyPaused) {
-          void audioEngine.play().then((res) => {
-            if (res === 'blocked') set({ autoplayBlocked: true });
-          });
+          if (isEmbedTrack(latest.playback.track, latest.youtubeMode)) {
+            youtubeEmbed.play();
+          } else {
+            void audioEngine.play().then((res) => {
+              if (res === 'blocked') set({ autoplayBlocked: true });
+            });
+          }
         }
       }, waitMs);
+      return;
+    }
+
+    if (useEmbed) {
+      if (youtubeEmbed.isPaused) {
+        if (Math.abs(youtubeEmbed.currentTimeSec * 1000 - targetMs) > 750) {
+          youtubeEmbed.seekToSec(targetMs / 1000);
+        }
+        youtubeEmbed.play();
+      }
+      const telemetry = youtubeEmbed.applyHybridSync(targetMs, true);
+      const prev = state.telemetry;
+      if (prev.driftMs !== telemetry.driftMs || prev.rate !== telemetry.rate || prev.mode !== telemetry.mode) {
+        set({ telemetry });
+      }
       return;
     }
 
@@ -865,6 +956,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     lobbyLoading: false,
     lobbyError: null,
     fetchRooms: async () => {
+      refreshBackendCapabilities();
       set({ lobbyLoading: true, lobbyError: null });
       try {
         const token = get().authToken;
@@ -920,6 +1012,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     telemetry: { driftMs: 0, rate: 1, mode: 'waiting' },
     error: null,
 
+    youtubeMode: DEFAULT_YOUTUBE_MODE,
     audioStatus: 'idle',
     audioError: null,
     playheadSec: 0,
@@ -1048,6 +1141,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     },
 
     joinRoom: async (code, displayName, password) => {
+      refreshBackendCapabilities();
       const reqStartMs = clock.nowMs();
       const res = await fetchWithTimeout(apiUrl(`/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/join`), {
         method: 'POST',
@@ -1104,6 +1198,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       disconnectSocket();
       clearTransientTimers();
       audioEngine.reset();
+      youtubeEmbed.reset();
       ambientBed.setMode('off');
       try {
         sessionStorage.removeItem(SESSION_KEY);
@@ -1159,6 +1254,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     togglePlayLocalOrRoom: () => {
       const s = get();
       if (!s.playback.track) return;
+      const useEmbed = isEmbedTrack(s.playback.track, s.youtubeMode);
       const locked = s.hostOnlyControl && !s.you?.isHost;
       if (locked) {
         if (s.locallyPaused) {
@@ -1166,45 +1262,61 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           alignAudioWithRoom();
         } else {
           set({ locallyPaused: true });
-          audioEngine.pause();
+          if (useEmbed) youtubeEmbed.pause();
+          else audioEngine.pause();
         }
         return;
       }
       set({ autoplayBlocked: false, locallyPaused: false });
       if (s.playback.isPlaying) {
-        // Use live audio element currentTime (never stale React playheadSec); fall back to server position
-        const liveMs = audioEngine.currentTimeSec > 0.05
-          ? Math.round(audioEngine.currentTimeSec * 1000)
+        // Use live active player currentTime (never stale React playheadSec); fall back to server position
+        const activeCurSec = useEmbed ? youtubeEmbed.currentTimeSec : audioEngine.currentTimeSec;
+        const liveMs = activeCurSec > 0.05
+          ? Math.round(activeCurSec * 1000)
           : Math.round(effectivePositionAt(s.playback, clock.serverNowMs() ?? Date.now()));
         // Optimistic instant local pause (0ms perceived lag)
-        audioEngine.pause();
+        if (useEmbed) youtubeEmbed.pause();
+        else audioEngine.pause();
         set({ playheadSec: liveMs / 1000, playback: { ...s.playback, isPlaying: false, positionMs: liveMs } });
         sendFrame({ type: 'control', action: 'pause', positionMs: liveMs });
       } else {
         // Resume strictly from authoritative saved room positionMs (never reset to 0)
+        const activeCurSec = useEmbed ? youtubeEmbed.currentTimeSec : audioEngine.currentTimeSec;
         const resumeMs = Math.max(
           Math.round(s.playback.positionMs),
-          audioEngine.currentTimeSec > 0.25 ? Math.round(audioEngine.currentTimeSec * 1000) : 0,
+          activeCurSec > 0.25 ? Math.round(activeCurSec * 1000) : 0,
         );
-        if (Math.abs(audioEngine.currentTimeSec * 1000 - resumeMs) > 250) {
-          audioEngine.seekToSec(resumeMs / 1000);
+        if (useEmbed) {
+          if (Math.abs(youtubeEmbed.currentTimeSec * 1000 - resumeMs) > 500) {
+            youtubeEmbed.seekToSec(resumeMs / 1000);
+          }
+          youtubeEmbed.play();
+        } else {
+          if (Math.abs(audioEngine.currentTimeSec * 1000 - resumeMs) > 250) {
+            audioEngine.seekToSec(resumeMs / 1000);
+          }
+          // Prime audio playback synchronously inside user click gesture (prevents autoplay block!)
+          void audioEngine.play().then((res) => {
+            if (res === 'blocked') set({ autoplayBlocked: true });
+          });
         }
-        // Prime audio playback synchronously inside user click gesture (prevents autoplay block!)
-        void audioEngine.play().then((res) => {
-          if (res === 'blocked') set({ autoplayBlocked: true });
-        });
         sendFrame({ type: 'control', action: 'play', positionMs: resumeMs });
       }
     },
 
     unlockAudio: () => {
       set({ autoplayBlocked: false });
+      const s = get();
+      if (isEmbedTrack(s.playback.track, s.youtubeMode)) {
+        youtubeEmbed.play();
+      }
       alignAudioWithRoom();
     },
 
     setVolume: (vol, muted) => {
       const nextMuted = muted ?? get().muted;
       audioEngine.setVolume(vol, nextMuted);
+      youtubeEmbed.setVolume(vol, nextMuted);
       set({ volume: vol, muted: nextMuted });
     },
 

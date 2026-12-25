@@ -148,6 +148,12 @@ async function bootApp(): Promise<void> {
     ok: true,
     service: 'afterhours',
     storage: storageMode,
+    youtubeMode:
+      process.env.ENABLE_YOUTUBE_SEARCH === 'true' ||
+      (!process.env.RAILWAY_ENVIRONMENT && !process.env.RAILWAY_PUBLIC_DOMAIN && process.env.ENABLE_YOUTUBE_SEARCH !== 'false')
+        ? 'stream'
+        : 'embed',
+    youtubeApi: providers.youtubeData.enabled ? 'official' : 'metadata',
     addonCount: providers.addon.enabled ? 'enabled' : 'none',
     serverMs: Date.now(),
   }));

@@ -4,6 +4,7 @@ import { ArchiveProvider } from './archive.js';
 import { AudiusProvider } from './audius.js';
 import { InnerTubeProvider } from './innertube.js';
 import { ItunesProvider } from './itunes.js';
+import { YoutubeDataProvider } from './youtubeData.js';
 import type { ResolvedStream, StreamProvider } from './types.js';
 
 export type StreamableSource = Exclude<TrackSource, 'upload'>;
@@ -38,6 +39,7 @@ export class ProviderRegistry {
   readonly audius = new AudiusProvider();
   readonly archive = new ArchiveProvider();
   readonly itunes = new ItunesProvider();
+  readonly youtubeData = new YoutubeDataProvider();
   readonly youtube = new InnerTubeProvider();
   readonly addon = new AddonProvider(loadAddonsFromEnv());
   private readonly youtubeFallbackCache = new Map<string, { target: StreamableSource; id: string; expiresAtMs: number }>();
@@ -45,9 +47,14 @@ export class ProviderRegistry {
   private listSearchProviders(): StreamProvider[] {
     const list: StreamProvider[] = [];
     if (this.addon.enabled) list.push(this.addon);
-    // On local/residential hosts, prioritize YouTube Music (BitChord resolver) first;
-    // on Railway cloud, use full-length open catalogs (Audius + Internet Archive) only — no 30s iTunes previews.
-    if (INCLUDE_YOUTUBE_SEARCH) list.push(this.youtube);
+    // Locally use InnerTube audio + open catalogs; on Railway cloud use Official YouTube Data API (or InnerTube metadata for synced embed) + Audius + Archive
+    if (INCLUDE_YOUTUBE_SEARCH) {
+      list.push(this.youtube);
+    } else if (this.youtubeData.enabled) {
+      list.push(this.youtubeData);
+    } else {
+      list.push(this.youtube);
+    }
     list.push(this.audius, this.archive);
     return list;
   }
@@ -144,7 +151,14 @@ export class ProviderRegistry {
     const settled = await Promise.allSettled(providers.map((p) => p.search(query, signal)));
     const tracks: UnifiedTrack[] = [];
     for (const item of settled) {
-      if (item.status === 'fulfilled') tracks.push(...item.value);
+      if (item.status !== 'fulfilled') continue;
+      for (const track of item.value) {
+        if (!INCLUDE_YOUTUBE_SEARCH && track.source === 'youtube' && track.formatLabel === 'Audio · Stream') {
+          tracks.push({ ...track, formatLabel: 'YouTube · Synced' });
+        } else {
+          tracks.push(track);
+        }
+      }
     }
     return tracks;
   }
@@ -194,9 +208,15 @@ export class ProviderRegistry {
       return q ? this.searchOpenApis(q) : [];
     }
     if (source === 'youtube') {
-      if (INCLUDE_YOUTUBE_SEARCH) {
-        const yt = await this.youtube.getRelated(sourceTrackId);
-        if (yt.length > 0) return yt;
+      if (this.youtubeData.enabled && !INCLUDE_YOUTUBE_SEARCH) {
+        const officialRelated = await this.youtubeData.getRelated(sourceTrackId, hint);
+        if (officialRelated.length > 0) return officialRelated;
+      }
+      const yt = await this.youtube.getRelated(sourceTrackId).catch(() => []);
+      if (yt.length > 0) {
+        return INCLUDE_YOUTUBE_SEARCH
+          ? yt
+          : yt.map((t) => ({ ...t, formatLabel: 'YouTube · Synced' }));
       }
       const meta = await this.resolveYoutubeMetadata(sourceTrackId, hint);
       if (!meta) return [];

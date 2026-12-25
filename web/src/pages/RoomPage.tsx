@@ -26,6 +26,7 @@ import {
 } from '@phosphor-icons/react';
 import { ALLOWED_REACTION_SYMBOLS, formatTime } from '@afterhours/shared';
 import { useRoomStore } from '../state/useRoomStore';
+import { youtubeEmbed } from '../audio/youtubeEmbed';
 import { MeshBackdrop } from '../components/MeshBackdrop';
 import { LyricsPanel } from '../components/LyricsPanel';
 import { QueuePanel } from '../components/QueuePanel';
@@ -59,6 +60,7 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
   const setChatVisible = useRoomStore((s) => s.setChatVisible);
   const crossfadeSec = useRoomStore((s) => s.crossfadeSec);
   const playback = useRoomStore((s) => s.playback);
+  const youtubeMode = useRoomStore((s) => s.youtubeMode);
   const upcomingCount = useRoomStore((s) => Math.max(0, s.queue.items.length - Math.max(0, s.queue.index + 1)));
   const ballotCount = useRoomStore((s) => s.ballot.candidates.length);
   const toasts = useRoomStore((s) => s.toasts);
@@ -110,6 +112,17 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
   const [joinBusy, setJoinBusy] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [scrubPreview, setScrubPreview] = useState<number | null>(null);
+  const ytMountRef = useRef<HTMLDivElement | null>(null);
+  const showYoutubeEmbed = Boolean(
+    storeCode &&
+      storeCode.toUpperCase() === code.toUpperCase() &&
+      playback.track?.source === 'youtube' &&
+      youtubeMode === 'embed',
+  );
+
+  useEffect(() => {
+    youtubeEmbed.attachContainer(showYoutubeEmbed ? ytMountRef.current : null);
+  }, [showYoutubeEmbed, playback.track?.id]);
 
   // Check if direct invite room requires password
   useEffect(() => {
@@ -725,30 +738,38 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
                 </div>
               </div>
 
-              {/* Tactile foreground record sleeve with smooth track switch transition */}
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={track?.id ?? 'empty'}
-                  initial={{ opacity: 0, scale: 0.94, filter: 'blur(6px)' }}
-                  animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, scale: 0.96, filter: 'blur(4px)' }}
-                  transition={{ duration: 0.42, ease: [0.32, 0.72, 0, 1] }}
-                  className="double-bezel relative z-10 aspect-square w-[212px] rounded-[1.6rem] sm:w-[250px] lg:w-[280px] lg:rounded-[1.8rem]"
-                >
-                  <div className="double-bezel-inner flex h-full w-full items-center justify-center overflow-hidden rounded-[calc(1.6rem-6px)] lg:rounded-[calc(1.8rem-6px)]">
-                    {track?.artworkUrl ? (
-                      <img src={resolveArtworkUrl(track.artworkUrl) ?? ''} alt={track.title} className="h-full w-full object-cover" />
-                    ) : (
-                      <div className="flex flex-col items-center gap-2.5 px-6 text-center">
-                        <VinylRecord size={34} weight="light" className="text-[var(--brass)]/70" />
-                        <p className="font-serif-display text-lg text-[var(--ink-muted)]">
-                          Ready to spin
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </motion.div>
-              </AnimatePresence>
+              {/* Tactile foreground record sleeve with smooth track switch transition (YouTube embed lives outside AnimatePresence so player survives track switches) */}
+              <div className="double-bezel relative z-10 aspect-square w-[212px] rounded-[1.6rem] sm:w-[250px] lg:w-[280px] lg:rounded-[1.8rem]">
+                <div className="double-bezel-inner relative flex h-full w-full items-center justify-center overflow-hidden rounded-[calc(1.6rem-6px)] lg:rounded-[calc(1.8rem-6px)]">
+                  <div
+                    ref={ytMountRef}
+                    className={showYoutubeEmbed ? 'h-full w-full bg-[#0e0b0a]' : 'hidden'}
+                  />
+                  {!showYoutubeEmbed && (
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={track?.id ?? 'empty'}
+                        initial={{ opacity: 0, scale: 0.94, filter: 'blur(6px)' }}
+                        animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+                        exit={{ opacity: 0, scale: 0.96, filter: 'blur(4px)' }}
+                        transition={{ duration: 0.42, ease: [0.32, 0.72, 0, 1] }}
+                        className="flex h-full w-full items-center justify-center"
+                      >
+                        {track?.artworkUrl ? (
+                          <img src={resolveArtworkUrl(track.artworkUrl) ?? ''} alt={track.title} className="h-full w-full object-cover" />
+                        ) : (
+                          <div className="flex flex-col items-center gap-2.5 px-6 text-center">
+                            <VinylRecord size={34} weight="light" className="text-[var(--brass)]/70" />
+                            <p className="font-serif-display text-lg text-[var(--ink-muted)]">
+                              Ready to spin
+                            </p>
+                          </div>
+                        )}
+                      </motion.div>
+                    </AnimatePresence>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="mt-5 w-full max-w-[320px] text-center lg:mt-8 lg:max-w-[340px] lg:text-left">
