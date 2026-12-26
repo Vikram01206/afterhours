@@ -3,6 +3,14 @@ import { ChatText, Minus, Plus, PushPin, SpinnerGap } from '@phosphor-icons/reac
 import { formatTime } from '@afterhours/shared';
 import { useRoomStore } from '../state/useRoomStore';
 import { audioEngine } from '../audio/engine';
+import { youtubeEmbed } from '../audio/youtubeEmbed';
+
+function getActivePlaybackTimeSec(): number {
+  const s = useRoomStore.getState();
+  return s.playback.track?.source === 'youtube' && s.youtubeMode === 'embed'
+    ? youtubeEmbed.currentTimeSec
+    : audioEngine.currentTimeSec;
+}
 
 let amLyricsLoaded = false;
 async function ensureAmLyrics(): Promise<void> {
@@ -84,7 +92,7 @@ export function LyricsPanel() {
       el.setAttribute('highlight-color', '#d4b475');
       el.setAttribute('font-family', '"Lato", -apple-system, BlinkMacSystemFont, sans-serif');
       el.ttml = lyrics.ttml;
-      el.currentTime = Math.max(0, (audioEngine.currentTimeSec + lyricOffsetSec) * 1000);
+      el.currentTime = Math.max(0, (getActivePlaybackTimeSec() + lyricOffsetSec) * 1000);
       el.style.display = 'block';
       el.style.width = '100%';
       el.style.height = '100%';
@@ -129,7 +137,7 @@ export function LyricsPanel() {
     const tick = () => {
       const el = elRef.current;
       if (el) {
-        el.currentTime = Math.max(0, (audioEngine.currentTimeSec + lyricOffsetSec) * 1000);
+        el.currentTime = Math.max(0, (getActivePlaybackTimeSec() + lyricOffsetSec) * 1000);
       }
       if (isPlaying) {
         rafId = requestAnimationFrame(tick);

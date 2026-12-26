@@ -104,6 +104,8 @@ class YouTubeEmbedController {
   private pendingSeekSec: number | null = null;
   private lastHardSeekAtMs = 0;
   private softSyncGraceUntilMs = 0;
+  private lastKnownTimeSec = 0;
+  private lastKnownAtMs = 0;
   private timeTicker: ReturnType<typeof setInterval> | null = null;
 
   onTimeUpdate?: (sec: number, durationSec: number) => void;
@@ -126,6 +128,8 @@ class YouTubeEmbedController {
         const cur = this.player.getCurrentTime();
         const dur = this.player.getDuration();
         if (Number.isFinite(cur)) {
+          this.lastKnownTimeSec = cur;
+          this.lastKnownAtMs = performance.now();
           this.onTimeUpdate?.(cur, Number.isFinite(dur) ? dur : 0);
         }
       } catch {
@@ -246,10 +250,23 @@ class YouTubeEmbedController {
   get currentTimeSec(): number {
     if (!this.player || !this.ready) return 0;
     try {
-      const t = this.player.getCurrentTime();
-      return Number.isFinite(t) ? t : 0;
+      const raw = this.player.getCurrentTime();
+      if (!Number.isFinite(raw)) return this.lastKnownTimeSec;
+      const playing = this.player.getPlayerState() === 1;
+      const now = performance.now();
+      if (!playing) {
+        this.lastKnownTimeSec = raw;
+        this.lastKnownAtMs = now;
+        return raw;
+      }
+      if (Math.abs(raw - this.lastKnownTimeSec) > 0.05 || this.lastKnownAtMs === 0) {
+        this.lastKnownTimeSec = raw;
+        this.lastKnownAtMs = now;
+        return raw;
+      }
+      return this.lastKnownTimeSec + Math.min(0.4, Math.max(0, (now - this.lastKnownAtMs) / 1000));
     } catch {
-      return 0;
+      return this.lastKnownTimeSec;
     }
   }
 
@@ -344,6 +361,8 @@ class YouTubeEmbedController {
       return;
     }
     this.pendingSeekSec = null;
+    this.lastKnownTimeSec = safe;
+    this.lastKnownAtMs = performance.now();
     try {
       this.player.seekTo(safe, true);
     } catch {
@@ -403,6 +422,8 @@ class YouTubeEmbedController {
     this.loadedTrackId = null;
     this.loadedVideoId = null;
     this.pendingSeekSec = null;
+    this.lastKnownTimeSec = 0;
+    this.lastKnownAtMs = 0;
     this.stopTimeTicker();
     if (this.player && this.ready) {
       try {
