@@ -726,24 +726,40 @@ export function RoomPage({ code, onLeave }: { code: string; onLeave: () => void 
         >
           {/* Slide 1 / Left: Spinning Vinyl & Album Sleeve Hero Stage */}
           <section className="flex h-full w-full shrink-0 snap-start snap-always flex-col items-center justify-center overflow-y-auto px-2 py-1 lg:col-span-4 lg:h-auto lg:w-auto lg:overflow-visible lg:px-0 lg:py-0">
-            <div className="relative flex w-full max-w-[290px] items-center justify-center sm:max-w-[330px] lg:max-w-[340px]">
-              {/* Peeking spinning vinyl disc */}
+            <div
+              className={`relative flex w-full items-center justify-center ${
+                showYoutubeEmbed ? 'max-w-[360px]' : 'max-w-[290px] sm:max-w-[330px] lg:max-w-[340px]'
+              }`}
+            >
+              {/* Peeking spinning vinyl disc (shown for album sleeves) */}
+              {!showYoutubeEmbed && (
+                <div
+                  className={`vinyl-disc absolute right-[-12%] h-[196px] w-[196px] rounded-full sm:right-[-14%] sm:h-[235px] sm:w-[235px] lg:h-[260px] lg:w-[260px] vinyl-spinning ${
+                    playback.isPlaying && !locallyPaused ? '' : 'vinyl-paused'
+                  }`}
+                >
+                  <div className="absolute left-1/2 top-1/2 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--brass-border)] bg-[#231b16] lg:h-20 lg:w-20">
+                    <div className="h-3 w-3 rounded-full bg-[#120f0d] ring-1 ring-[var(--brass)]/40 lg:h-3.5 lg:w-3.5" />
+                  </div>
+                </div>
+              )}
+
+              {/* Tactile foreground sleeve / cinema embed frame */}
               <div
-                className={`vinyl-disc absolute right-[-12%] h-[196px] w-[196px] rounded-full sm:right-[-14%] sm:h-[235px] sm:w-[235px] lg:h-[260px] lg:w-[260px] vinyl-spinning ${
-                  playback.isPlaying && !locallyPaused ? '' : 'vinyl-paused'
+                className={`double-bezel relative z-10 transition-all duration-300 ${
+                  showYoutubeEmbed
+                    ? 'h-[202px] w-full max-w-[360px] rounded-[1.4rem]'
+                    : 'aspect-square w-[212px] rounded-[1.6rem] sm:w-[250px] lg:w-[280px] lg:rounded-[1.8rem]'
                 }`}
               >
-                <div className="absolute left-1/2 top-1/2 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--brass-border)] bg-[#231b16] lg:h-20 lg:w-20">
-                  <div className="h-3 w-3 rounded-full bg-[#120f0d] ring-1 ring-[var(--brass)]/40 lg:h-3.5 lg:w-3.5" />
-                </div>
-              </div>
-
-              {/* Tactile foreground record sleeve with smooth track switch transition (YouTube embed lives outside AnimatePresence so player survives track switches) */}
-              <div className="double-bezel relative z-10 aspect-square w-[212px] rounded-[1.6rem] sm:w-[250px] lg:w-[280px] lg:rounded-[1.8rem]">
-                <div className="double-bezel-inner relative flex h-full w-full items-center justify-center overflow-hidden rounded-[calc(1.6rem-6px)] lg:rounded-[calc(1.8rem-6px)]">
+                <div
+                  className={`double-bezel-inner relative flex h-full w-full items-center justify-center overflow-hidden ${
+                    showYoutubeEmbed ? 'rounded-[calc(1.4rem-6px)]' : 'rounded-[calc(1.6rem-6px)] lg:rounded-[calc(1.8rem-6px)]'
+                  }`}
+                >
                   <div
                     ref={ytMountRef}
-                    className={showYoutubeEmbed ? 'h-full w-full bg-[#0e0b0a]' : 'hidden'}
+                    className={showYoutubeEmbed ? 'h-full w-full bg-[#0e0b0a] pointer-events-none' : 'hidden'}
                   />
                   {!showYoutubeEmbed && (
                     <AnimatePresence mode="wait">
