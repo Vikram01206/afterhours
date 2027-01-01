@@ -26,6 +26,9 @@ export interface SyncTelemetry {
   mode: 'locked' | 'soft' | 'seek' | 'waiting';
 }
 
+/** A few samples of nothing, as a WAV. */
+const SILENCE = 'data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==';
+
 /**
  * Dual-deck HTMLAudio engine with:
  * - Equal-power crossfade (cos/sin, ported from BitChord)
@@ -46,6 +49,7 @@ class DualDeckAudioEngine {
   private outgoingIdx: 0 | 1 = 1;
   private pendingSeekSec: [number | null, number | null] = [null, null];
   private getTargetPositionSec: (() => number | null) | null = null;
+  private unlocking = false;
 
   onTimeUpdate?: (sec: number, durationSec: number) => void;
   onStatusChange?: (status: 'idle' | 'loading' | 'playing' | 'paused' | 'error', error?: string) => void;
@@ -65,6 +69,33 @@ class DualDeckAudioEngine {
     this.bindDeckEvents(0);
     this.bindDeckEvents(1);
     this.applyVolume();
+  }
+
+  /**
+   * Call from a touch. Phones let a player start later, with the screen off, only if it has
+   * been started by a touch once, and crossfades need both players.
+   */
+  unlock(): void {
+    for (const [i, el] of this.decks.entries()) {
+      if (!el.paused) continue;
+      const empty = !this.loadedTrackIds[i];
+      // The song on the front player is started by the play button itself.
+      if (!empty && i === this.activeIdx) continue;
+      this.unlocking = true;
+      if (empty) el.src = SILENCE;
+      el.muted = true;
+      void el
+        .play()
+        .then(() => {
+          // A song may have been put on in the meantime. Leave that one alone.
+          if (i !== this.activeIdx || !this.loadedTrackIds[i]) el.pause();
+        })
+        .catch(() => {})
+        .finally(() => {
+          el.muted = false;
+          this.unlocking = false;
+        });
+    }
   }
 
   private get front(): HTMLAudioElement {
@@ -100,10 +131,10 @@ class DualDeckAudioEngine {
       this.onTimeUpdate?.(el.currentTime, dur);
     });
     el.addEventListener('playing', () => {
-      if (idx === this.activeIdx) this.onStatusChange?.('playing');
+      if (idx === this.activeIdx && !this.unlocking) this.onStatusChange?.('playing');
     });
     el.addEventListener('pause', () => {
-      if (idx === this.activeIdx && !this.isCrossfading) this.onStatusChange?.('paused');
+      if (idx === this.activeIdx && !this.isCrossfading && !this.unlocking) this.onStatusChange?.('paused');
     });
     el.addEventListener('waiting', () => {
       if (idx === this.activeIdx) this.onStatusChange?.('loading');

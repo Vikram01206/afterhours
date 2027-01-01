@@ -101,6 +101,10 @@ const YT_JUMP_ONLY_MS = 110;
 const YT_JUMP_COOLDOWN_MS = 2600;
 /** How long after a jump the position can be trusted. */
 const YT_SETTLE_MS = 1100;
+/** Just after a song loads, the wait is shorter and the aim is tighter, so a new arrival is in step almost at once. */
+const YT_ARRIVE_JUMP_MS = 90;
+const YT_ARRIVE_SETTLE_MS = 450;
+const YT_ARRIVE_TRIES = 3;
 const LEAD_KEY = 'afterhours:ytSeekLead';
 
 /**
@@ -125,6 +129,9 @@ class YouTubeEmbedController {
   private nudging = false;
   private canChangeSpeed = true;
   private jumpPending = false;
+  /** Quick corrections left before normal, calmer syncing takes over. */
+  private arriveTries = 0;
+  private getTargetPositionSec: (() => number | null) | null = null;
   /** How late this browser lands after a jump. Learned, because it differs between devices. */
   private seekLeadMs = readSeekLead();
   private lastKnownTimeSec = 0;
@@ -134,6 +141,18 @@ class YouTubeEmbedController {
   onTimeUpdate?: (sec: number, durationSec: number) => void;
   onStatusChange?: (status: 'idle' | 'loading' | 'playing' | 'paused' | 'error', error?: string) => void;
   onAutoplayBlocked?: () => void;
+
+  /** Where the room is in the song at this very moment. */
+  setTargetPositionProvider(provider: (() => number | null) | null): void {
+    this.getTargetPositionSec = provider;
+  }
+
+  /** Fetch YouTube's player code ahead of time, while someone is still at the door. */
+  warmUp(): void {
+    void loadYoutubeIframeApi().catch(() => {
+      // It is tried again when a song needs it
+    });
+  }
 
   attachContainer(el: HTMLElement | null): void {
     if (this.container === el) return;
@@ -153,6 +172,7 @@ class YouTubeEmbedController {
       this.player = null;
       this.ready = false;
       this.creating = null;
+      this.arriveTries = YT_ARRIVE_TRIES;
     }
     if (!this.player && !this.creating) void this.ensurePlayer(this.loadedVideoId, this.pendingSeekSec ?? 0);
   }
@@ -220,8 +240,10 @@ class YouTubeEmbedController {
                 this.applyVolume();
                 this.startTimeTicker();
                 if (this.pendingSeekSec !== null) {
+                  // Loading took a moment and the room did not wait, so ask again where it is.
+                  const live = this.desiredPlay ? this.getTargetPositionSec?.() : null;
                   try {
-                    this.player?.seekTo(this.pendingSeekSec, true);
+                    this.player?.seekTo(live != null ? live + this.seekLeadMs / 1000 : this.pendingSeekSec, true);
                   } catch {
                     // Ignore seek errors on pre-ready
                   }
@@ -236,7 +258,7 @@ class YouTubeEmbedController {
               onStateChange: (e) => {
                 const state = e.data;
                 if (state === 1) {
-                  this.softSyncGraceUntilMs = performance.now() + 1200;
+                  this.softSyncGraceUntilMs = performance.now() + (this.arriveTries > 0 ? 250 : 1200);
                   this.onStatusChange?.('playing');
                 } else if (state === 2) {
                   this.onStatusChange?.('paused');
@@ -339,6 +361,7 @@ class YouTubeEmbedController {
     this.pendingSeekSec = startSec > 0 ? startSec : null;
     this.nudging = false;
     this.jumpPending = false;
+    this.arriveTries = YT_ARRIVE_TRIES;
     this.setSpeed(1);
     this.onStatusChange?.('loading');
 
@@ -461,10 +484,13 @@ class YouTubeEmbedController {
       }
     }
 
-    const jumpAt = this.canChangeSpeed ? YT_JUMP_MS : YT_JUMP_ONLY_MS;
-    if (gap > jumpAt && nowPerf - this.lastHardSeekAtMs > YT_JUMP_COOLDOWN_MS) {
+    const arriving = this.arriveTries > 0;
+    const jumpAt = arriving ? YT_ARRIVE_JUMP_MS : this.canChangeSpeed ? YT_JUMP_MS : YT_JUMP_ONLY_MS;
+    if (arriving && gap <= jumpAt) this.arriveTries = 0;
+    if (gap > jumpAt && (arriving || nowPerf - this.lastHardSeekAtMs > YT_JUMP_COOLDOWN_MS)) {
+      if (arriving) this.arriveTries--;
       this.lastHardSeekAtMs = nowPerf;
-      this.softSyncGraceUntilMs = nowPerf + YT_SETTLE_MS;
+      this.softSyncGraceUntilMs = nowPerf + (arriving ? YT_ARRIVE_SETTLE_MS : YT_SETTLE_MS);
       this.setSpeed(1);
       this.seekToSec((targetMs + this.seekLeadMs) / 1000);
       this.jumpPending = true;

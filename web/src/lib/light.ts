@@ -75,7 +75,8 @@ export function groundFromPixels(data: Uint8ClampedArray): Ground {
   return GROUNDS.reduce((best, g) => (hueGap(g.hue, hue) < hueGap(best.hue, hue) ? g : best));
 }
 
-function proxied(url: string): string {
+/** A cover from our own address, for canvases, 3D and lock screens, which may not read other sites. */
+export function coverForCanvas(url: string): string {
   return url.startsWith('/api/') ? apiUrl(url) : apiUrl(`/api/artwork?url=${encodeURIComponent(url)}`);
 }
 
@@ -93,7 +94,7 @@ export function loadCover(url: string): Promise<HTMLImageElement> {
       images.delete(url);
       reject(new Error('Cover did not load'));
     };
-    img.src = proxied(url);
+    img.src = coverForCanvas(url);
   });
   if (images.size > 60) images.clear();
   images.set(url, run);

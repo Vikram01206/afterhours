@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PaperPlaneRight, Trash } from '@phosphor-icons/react';
 import { Avatar, Button, IconButton } from '../components/ui';
 import { useLocked } from '../lib/hooks';
 import { langOf } from '../lib/titles';
 import { useRoomStore } from '../state/useRoomStore';
+import { EmojiPicker } from './EmojiPicker';
 
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 /** Messages this close together from one person read as one. */
 const GROUP_MS = 4 * 60_000;
+const MAX_LENGTH = 600;
 
 export function ChatPanel() {
   const messages = useRoomStore((s) => s.messages);
@@ -20,6 +22,9 @@ export function ChatPanel() {
   const [draft, setDraft] = useState('');
   const [confirming, setConfirming] = useState(false);
   const list = useRef<HTMLDivElement | null>(null);
+  const field = useRef<HTMLInputElement | null>(null);
+  /** Where the cursor belongs after an emoji goes in. Changing the text would send it to the end. */
+  const caret = useRef<number | null>(null);
   const stop = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -32,6 +37,30 @@ export function ChatPanel() {
     },
     [],
   );
+
+  const write = (text: string) => {
+    setDraft(text);
+    sendTyping(text.trim().length > 0);
+    if (stop.current) clearTimeout(stop.current);
+    stop.current = setTimeout(() => sendTyping(false), 2200);
+  };
+
+  /** Put an emoji where the cursor is, and leave the cursor after it. */
+  const addEmoji = (emoji: string) => {
+    const el = field.current;
+    const from = el?.selectionStart ?? draft.length;
+    const next = draft.slice(0, from) + emoji + draft.slice(el?.selectionEnd ?? from);
+    if (next.length > MAX_LENGTH) return;
+    caret.current = from + emoji.length;
+    write(next);
+  };
+
+  useLayoutEffect(() => {
+    if (caret.current === null) return;
+    field.current?.focus();
+    field.current?.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [draft]);
 
   const names = Object.values(typing);
 
@@ -112,22 +141,19 @@ export function ChatPanel() {
           sendTyping(false);
           setDraft('');
         }}
-        className="mx-4 mb-4 flex h-12 items-center border-b-[1.5px] border-ink pl-1.5 focus-within:border-mark focus-within:shadow-[0_1.5px_0_var(--mark)]"
+        className="relative mx-4 mb-4 flex h-12 items-center border-b-[1.5px] border-ink pl-1.5 focus-within:border-mark focus-within:shadow-[0_1.5px_0_var(--mark)]"
       >
         <input
           type="text"
           value={draft}
-          maxLength={600}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            sendTyping(e.target.value.trim().length > 0);
-            if (stop.current) clearTimeout(stop.current);
-            stop.current = setTimeout(() => sendTyping(false), 2200);
-          }}
+          ref={field}
+          maxLength={MAX_LENGTH}
+          onChange={(e) => write(e.target.value)}
           aria-label="Message"
           placeholder="Say something"
           className="h-full min-w-0 flex-1 bg-transparent text-base placeholder:text-ink-3"
         />
+        <EmojiPicker onPick={addEmoji} />
         <IconButton type="submit" label="Send" active={draft.trim().length > 0}>
           <PaperPlaneRight size={20} weight="fill" />
         </IconButton>

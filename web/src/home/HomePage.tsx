@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { GearSix, SignOut, UserCircle } from '@phosphor-icons/react';
 import { cleanRoomCode, formatRoomCode, type RoomSummary } from '@afterhours/shared';
 import { useRoomStore } from '../state/useRoomStore';
+import { youtubeEmbed } from '../audio/youtubeEmbed';
 import { Avatar, Button, Choice, IconButton, Sheet, TextField, Toggle } from '../components/ui';
 import { AuthSheet } from '../components/AuthSheet';
 import { RoomSettingsSheet, settingsTargetFrom, type RoomSettingsTarget } from '../components/RoomSettingsSheet';
@@ -192,6 +193,7 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
                 value={code}
                 busy={busyCode !== null && busyCode === code}
                 onChange={(next) => {
+                  if (!code) youtubeEmbed.warmUp();
                   setCode(next);
                   setJoinError(null);
                 }}

@@ -36,8 +36,9 @@ function isEmbedTrack(track: UnifiedTrack | null | undefined, youtubeMode: 'stre
   return Boolean(track && track.source === 'youtube' && youtubeMode === 'embed');
 }
 
+/** Until the server says. Any real address plays YouTube through its own player; only a home setup streams it. */
 const DEFAULT_YOUTUBE_MODE: 'stream' | 'embed' =
-  typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app') ? 'embed' : 'stream';
+  typeof window !== 'undefined' && !/^(localhost|127\.|\[::1\])/.test(window.location.hostname) ? 'embed' : 'stream';
 
 const PROFILE_KEY = 'afterhours:displayName';
 const SESSION_KEY = 'afterhours:session';
@@ -161,6 +162,9 @@ export interface RoomStoreState {
   leaveRoom: () => void;
   sendControl: (action: ControlAction) => void;
   togglePlayLocalOrRoom: () => void;
+  /** Pause and carry on for this listener only, from a lock screen or headphones. */
+  pauseHere: () => void;
+  resumeHere: () => void;
   unlockAudio: () => void;
   setVolume: (vol: number, muted?: boolean) => void;
   setAmbient: (mode: AmbientMode, vol?: number) => void;
@@ -376,6 +380,11 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     set({ audioStatus: status, audioError: error ?? null });
   };
 
+  youtubeEmbed.setTargetPositionProvider(() => {
+    const s = get();
+    const now = clock.serverNowMs();
+    return s.playback.track && now !== null ? effectivePositionAt(s.playback, now) / 1000 : null;
+  });
   youtubeEmbed.onTimeUpdate = (sec, dur) => {
     const s = get();
     if (!isEmbedTrack(s.playback.track, s.youtubeMode)) return;
@@ -1191,6 +1200,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         if (!raw) return false;
         const saved = JSON.parse(raw) as SavedSession;
         if (saved.code.toUpperCase() !== code.toUpperCase() || !saved.token) return false;
+        // A refresh lands here without visiting the home page, so ask how this server plays YouTube.
+        refreshBackendCapabilities();
         // Verify session token is still valid server-side before opening WS reconnect loop
         void fetch(apiUrl(`/api/rooms/${encodeURIComponent(saved.code)}/session`), {
           headers: { Authorization: `Bearer ${saved.token}` },
@@ -1279,15 +1290,13 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       if (!s.playback.track) return;
       const useEmbed = isEmbedTrack(s.playback.track, s.youtubeMode);
       const locked = s.hostOnlyControl && !s.you?.isHost;
+      // Paused only here, while the room plays on: join back in rather than stop everyone.
+      if (s.locallyPaused) {
+        get().resumeHere();
+        return;
+      }
       if (locked) {
-        if (s.locallyPaused) {
-          set({ locallyPaused: false, autoplayBlocked: false });
-          alignAudioWithRoom();
-        } else {
-          set({ locallyPaused: true });
-          if (useEmbed) youtubeEmbed.pause();
-          else audioEngine.pause();
-        }
+        get().pauseHere();
         return;
       }
       set({ autoplayBlocked: false, locallyPaused: false });
@@ -1325,6 +1334,18 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         }
         sendFrame({ type: 'control', action: 'play', positionMs: resumeMs });
       }
+    },
+
+    pauseHere: () => {
+      set({ locallyPaused: true });
+      if (isEmbedTrack(get().playback.track, get().youtubeMode)) youtubeEmbed.pause();
+      else audioEngine.pause();
+    },
+
+    resumeHere: () => {
+      set({ locallyPaused: false, autoplayBlocked: false });
+      if (get().playback.isPlaying) alignAudioWithRoom();
+      else get().togglePlayLocalOrRoom();
     },
 
     unlockAudio: () => {

@@ -31,6 +31,8 @@ import { DrawPanel } from './DrawPanel';
 import { LyricsView } from './LyricsView';
 import { NeedleDrop } from './NeedleDrop';
 import { People } from './People';
+import { PocketButton, PocketMode } from './PocketMode';
+import { isTouchPhone, useComeBack, useLockScreen, useStayAwake, useStopsWithScreen } from './phone';
 import { QueuePanel, useUploads } from './QueuePanel';
 import { Sleeve3D } from './Sleeve3D';
 import { AmbientButton, LyricsButton, PlayButton, Reactions, Scrubber, SkipButtons, Volume } from './Transport';
@@ -82,6 +84,9 @@ function Door({ code, onLeave }: { code: string; onLeave: () => void }) {
   const [info, setInfo] = useState<{ name?: string; missing?: boolean }>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Get YouTube's player ready while they type their name, so the song starts sooner.
+  useEffect(() => youtubeEmbed.warmUp(), []);
 
   useEffect(() => {
     let live = true;
@@ -347,11 +352,16 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
   const [showPrefs, setShowPrefs] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [dropping, setDropping] = useState(false);
+  const [pocket, setPocket] = useState(false);
+  const stopsWithScreen = useStopsWithScreen();
   const embed = useRef<HTMLDivElement | null>(null);
   const lyricsOpen = wide && wantLyrics && hasLyrics;
   const activeSide: Side = wide ? side : view === 'chat' || view === 'draw' ? view : 'queue';
 
   useRoomLight(track?.artworkUrl);
+  useLockScreen();
+  useComeBack();
+  useStayAwake(pocket || (playing && stopsWithScreen && isTouchPhone()));
 
   useEffect(() => {
     youtubeEmbed.attachContainer(embed.current);
@@ -548,7 +558,8 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
               <div className="pt-4">
                 <Scrubber />
               </div>
-              <div className="flex justify-center pt-1">
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center pt-1">
+                <span>{stopsWithScreen && playing && <PocketButton onClick={() => setPocket(true)} />}</span>
                 <SkipButtons size={60}>
                   <PlayButton size={72} />
                 </SkipButtons>
@@ -634,6 +645,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
       )}
 
       {arriving && <NeedleDrop onDone={() => setArriving(false)} />}
+      {pocket && <PocketMode onClose={() => setPocket(false)} />}
       <Toasts wide={wide} />
       {dropping && (
         <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center print-red p-8 text-center">
