@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GearSix, SignOut, UserCircle } from '@phosphor-icons/react';
+import { GearSix } from '@phosphor-icons/react';
 import { cleanRoomCode, formatRoomCode, type RoomSummary } from '@afterhours/shared';
 import { useRoomStore } from '../state/useRoomStore';
 import { youtubeEmbed } from '../audio/youtubeEmbed';
-import { Avatar, Button, Choice, IconButton, Sheet, TextField, Toggle } from '../components/ui';
-import { AuthSheet } from '../components/AuthSheet';
+import { Button, Choice, IconButton, Sheet, TextField, Toggle } from '../components/ui';
 import { RoomSettingsSheet, settingsTargetFrom, type RoomSettingsTarget } from '../components/RoomSettingsSheet';
 import { PrefsSheet } from '../components/PrefsSheet';
 import { CodeInput } from '../components/CodeInput';
@@ -17,8 +16,6 @@ const PROMISE = 'Queue it. Vote on it. Sing the words together. Draw on the wall
 export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void }) {
   const displayName = useRoomStore((s) => s.displayName);
   const setDisplayName = useRoomStore((s) => s.setDisplayName);
-  const authUser = useRoomStore((s) => s.authUser);
-  const logout = useRoomStore((s) => s.logout);
   const rooms = useRoomStore((s) => s.rooms);
   const myRooms = useRoomStore((s) => s.myRooms);
   const lobbyError = useRoomStore((s) => s.lobbyError);
@@ -34,7 +31,6 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
   const [joinError, setJoinError] = useState<string | null>(null);
   const [busyCode, setBusyCode] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
   const [editing, setEditing] = useState<RoomSettingsTarget | null>(null);
   const [deleting, setDeleting] = useState<RoomSummary | null>(null);
@@ -75,7 +71,7 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
   }, [myRooms, rooms]);
   const ownedCodes = useMemo(() => new Set(myRooms.map((r) => r.code)), [myRooms]);
 
-  const myName = authUser?.displayName || displayName.trim() || 'Listener';
+  const myName = displayName.trim() || 'Listener';
 
   const enter = async (rawCode: string, known?: { name?: string; hasPassword?: boolean }, pass?: string) => {
     const clean = cleanRoomCode(rawCode);
@@ -139,19 +135,6 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
           <IconButton label="Sound and sources" onClick={() => setShowPrefs(true)}>
             <GearSix size={24} />
           </IconButton>
-          {authUser ? (
-            <>
-              <Avatar name={authUser.displayName} color={authUser.avatarColor} />
-              <IconButton label={`Sign out ${authUser.displayName}`} onClick={() => void logout()}>
-                <SignOut size={22} />
-              </IconButton>
-            </>
-          ) : (
-            <Button kind="quiet" aria-label="Sign in" className="max-sm:w-11 max-sm:px-0" onClick={() => setSigningIn(true)}>
-              <UserCircle size={22} />
-              <span className="max-sm:hidden">Sign in</span>
-            </Button>
-          )}
         </div>
       </header>
 
@@ -263,12 +246,11 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
       <CreateSheet
         open={creating}
         onClose={() => setCreating(false)}
-        guestName={authUser ? null : displayName}
+        guestName={displayName}
         onGuestName={setDisplayName}
         myName={myName}
         onCreated={onEnterRoom}
       />
-      <AuthSheet open={signingIn} onClose={() => setSigningIn(false)} />
       <PrefsSheet open={showPrefs} onClose={() => setShowPrefs(false)} />
       <RoomSettingsSheet target={editing} onClose={() => setEditing(null)} />
 
@@ -322,8 +304,7 @@ function CreateSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  /** Null when signed in, because the account already has a name. */
-  guestName: string | null;
+  guestName: string;
   onGuestName: (name: string) => void;
   myName: string;
   onCreated: (code: string) => void;
@@ -385,15 +366,13 @@ function CreateSheet({
             onChange={(e) => setNote(e.target.value)}
             placeholder="Ilaiyaraaja, rain, no skips"
           />
-          {guestName !== null && (
-            <TextField
-              label="Your name"
-              maxLength={32}
-              value={guestName}
-              onChange={(e) => onGuestName(e.target.value)}
-              placeholder="Listener"
-            />
-          )}
+          <TextField
+            label="Your name"
+            maxLength={32}
+            value={guestName}
+            onChange={(e) => onGuestName(e.target.value)}
+            placeholder="Listener"
+          />
         </div>
         <div className="mt-4 divide-y divide-line/60">
           <Toggle
@@ -435,11 +414,7 @@ function CreateSheet({
             {error}
           </p>
         )}
-        {guestName !== null && (
-          <p className="mt-4 text-sm text-ink-3">
-            Without an account, a room is cleared a day after the last visit. Sign in first to keep it.
-          </p>
-        )}
+        <p className="mt-4 text-sm text-ink-3">No account needed. The room stays for a month after the last visit, so keep its code.</p>
         <Button type="submit" size="lg" busy={busy} className="mt-6 w-full">
           Start the room
         </Button>

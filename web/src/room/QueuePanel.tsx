@@ -104,7 +104,7 @@ export function QueuePanel() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="px-4 pb-3">
-        <div className="flex h-12 items-center gap-3 border-b-[1.5px] border-ink pr-0.5 pl-1.5 focus-within:border-mark focus-within:shadow-[0_1.5px_0_var(--mark)]">
+        <div data-tour="search" className="flex h-12 items-center gap-3 border-b-[1.5px] border-ink pr-0.5 pl-1.5 focus-within:border-mark focus-within:shadow-[0_1.5px_0_var(--mark)]">
           <MagnifyingGlass size={22} className={searching ? 'animate-pulse text-mark' : 'text-ink-2'} />
           <input
             id="song-search"
@@ -137,7 +137,7 @@ export function QueuePanel() {
           </section>
         ) : (
           <div className="space-y-7">
-            <section>
+            <section data-tour="queue">
               <Heading
                 side={
                   upcoming.length > 0 && !locked ? (
@@ -517,7 +517,7 @@ function Files() {
       <p className="mt-1 px-2 text-sm text-ink-3">
         {saved
           ? 'They stay in this room until someone deletes them.'
-          : 'This room was started without an account, so it and its files are cleared a day after the last visit.'}
+          : 'This room and its files are cleared a month after the last visit.'}
       </p>
       <input
         ref={input}

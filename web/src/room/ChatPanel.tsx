@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PaperPlaneRight, Trash } from '@phosphor-icons/react';
 import { Avatar, Button, IconButton } from '../components/ui';
 import { useLocked } from '../lib/hooks';
@@ -15,6 +15,9 @@ export function ChatPanel() {
   const messages = useRoomStore((s) => s.messages);
   const typing = useRoomStore((s) => s.typingNames);
   const myId = useRoomStore((s) => s.you?.memberId);
+  const members = useRoomStore((s) => s.members);
+  const seen = useRoomStore((s) => s.seen);
+  const markSeen = useRoomStore((s) => s.markSeen);
   const sendChat = useRoomStore((s) => s.sendChat);
   const sendTyping = useRoomStore((s) => s.sendTyping);
   const clearChat = useRoomStore((s) => s.clearChat);
@@ -27,9 +30,42 @@ export function ChatPanel() {
   const caret = useRef<number | null>(null);
   const stop = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const names = Object.values(typing);
+  const someoneTyping = names.length > 0;
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [messages.length]);
+  }, [messages.length, someoneTyping]);
+
+  // Reading counts only while the chat is really being looked at, not from another tab.
+  const newest = messages.at(-1)?.id;
+  useEffect(() => {
+    if (!newest) return;
+    const look = () => {
+      if (document.visibilityState === 'visible') markSeen(newest);
+    };
+    look();
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, [newest, markSeen]);
+
+  /** Under your last message: who has read it. */
+  const readBy = useMemo(() => {
+    let at = messages.length - 1;
+    while (at >= 0 && messages[at]!.memberId !== myId) at--;
+    const others = members.filter((m) => m.connected && m.memberId !== myId);
+    if (!seen || at < 0 || others.length === 0) return null;
+    const place = new Map(messages.map((m, i) => [m.id, i]));
+    const readers = others.filter((m) => (place.get(seen[m.memberId]?.messageId ?? '') ?? -1) >= at);
+    const text =
+      readers.length === 0
+        ? 'Sent'
+        : readers.length === others.length && others.length > 1
+          ? 'Seen by everyone'
+          : readers.length > 3
+            ? `Seen by ${readers.length} people`
+            : `Seen by ${readers.map((m) => m.displayName).join(', ')}`;
+    return { id: messages[at]!.id, text };
+  }, [messages, members, seen, myId]);
 
   useEffect(
     () => () => {
@@ -61,8 +97,6 @@ export function ChatPanel() {
     field.current?.setSelectionRange(caret.current, caret.current);
     caret.current = null;
   }, [draft]);
-
-  const names = Object.values(typing);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -122,6 +156,7 @@ export function ChatPanel() {
                     >
                       {m.text}
                     </p>
+                    {readBy?.id === m.id && <p className="mt-1 text-sm text-ink-3">{readBy.text}</p>}
                   </div>
                 </div>
               );
@@ -130,10 +165,20 @@ export function ChatPanel() {
         )}
       </div>
 
-      <p className="h-7 truncate px-5 pt-1.5 text-sm text-ink-3" aria-live="polite">
-        {names.length === 1 ? `${names[0]} is typing` : names.length > 1 ? `${names.length} people are typing` : ''}
+      <p className="flex h-8 items-center gap-2 px-5 text-sm text-ink-2" aria-live="polite">
+        {someoneTyping && (
+          <>
+            <span aria-hidden="true" className="typing-dots">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="truncate">{names.length === 1 ? `${names[0]} is typing` : names.length === 2 ? `${names.join(' and ')} are typing` : `${names.length} people are typing`}</span>
+          </>
+        )}
       </p>
       <form
+        data-tour="chat"
         onSubmit={(e) => {
           e.preventDefault();
           if (!draft.trim()) return;

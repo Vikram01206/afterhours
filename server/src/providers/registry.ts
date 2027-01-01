@@ -6,7 +6,8 @@ import { InnerTubeProvider, type SongNeighbours } from './innertube.js';
 import { ItunesProvider } from './itunes.js';
 import { YoutubeDataProvider } from './youtubeData.js';
 import type { ResolvedStream, StreamOptions, StreamProvider } from './types.js';
-import { baseTitle, isNotASong, norm, songKey, variantsOf } from '../reco/text.js';
+import { bestMatch } from '../reco/engine.js';
+import { baseTitle, isNotASong, norm, primaryArtist, similarity, songKey, variantsOf } from '../reco/text.js';
 
 export type StreamableSource = Exclude<TrackSource, 'upload'>;
 
@@ -84,6 +85,7 @@ export class ProviderRegistry {
   readonly youtubeData = new YoutubeDataProvider();
   readonly youtube = new InnerTubeProvider();
   readonly addon = new AddonProvider(loadAddonsFromEnv());
+  private readonly embeddable = new Map<string, { ok: boolean; untilMs: number }>();
   private readonly youtubeFallbackCache = new Map<string, { target: StreamableSource; id: string; expiresAtMs: number }>();
 
   private listSearchProviders(): StreamProvider[] {
@@ -245,6 +247,43 @@ export class ProviderRegistry {
       this.youtube.invalidateCache(sourceTrackId);
       this.youtubeFallbackCache.delete(sourceTrackId);
     }
+  }
+
+  /**
+   * Some owners only let a video play on YouTube itself. YouTube says so when asked for the
+   * video's embed details. Any other trouble counts as fine, because the player finds out anyway.
+   */
+  async canPlayHere(track: UnifiedTrack): Promise<boolean> {
+    if (track.source !== 'youtube' || INCLUDE_YOUTUBE_SEARCH) return true;
+    const id = track.sourceTrackId;
+    const known = this.embeddable.get(id);
+    if (known && known.untilMs > Date.now()) return known.ok;
+    let ok = true;
+    try {
+      const url = new URL('https://www.youtube.com/oembed');
+      url.searchParams.set('format', 'json');
+      url.searchParams.set('url', `https://www.youtube.com/watch?v=${id}`);
+      const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+      ok = ![401, 403, 404].includes(res.status);
+      if (this.embeddable.size > 1000) this.embeddable.clear();
+      this.embeddable.set(id, { ok, untilMs: Date.now() + 6 * 60 * 60_000 });
+    } catch {
+      // Not knowing is not a no
+    }
+    return ok;
+  }
+
+  /** The same song from somewhere it is allowed to play, or null. */
+  async anotherCopy(track: UnifiedTrack, not: ReadonlySet<string>): Promise<UnifiedTrack | null> {
+    const title = baseTitle(track.title);
+    const found = (await this.search(`${title} ${primaryArtist(track.artist)}`, { sources: ['youtube', 'audius'] }).catch(() => []))
+      .filter((t) => t.id !== track.id && !not.has(t.id) && t.durationSec && !isNotASong(t.title, t.durationSec));
+    const best = bestMatch(track, found);
+    // Uploads are often credited to whoever uploaded them, so a clear match by name will do.
+    const byName = found.filter((t) => t !== best && similarity(title, baseTitle(t.title)) >= 0.6);
+    const tries = [...(best ? [best] : []), ...byName].slice(0, 4);
+    const playable = await Promise.all(tries.map((t) => this.canPlayHere(t)));
+    return tries.find((_, i) => playable[i]) ?? null;
   }
 
   /** Songs that go with a YouTube song, labelled the way this server plays them. */

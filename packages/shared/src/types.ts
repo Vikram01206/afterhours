@@ -1,3 +1,5 @@
+import type { LyricAnchor } from './lyricLine.js';
+
 export type TrackSource = 'youtube' | 'addon' | 'upload' | 'audius' | 'itunes' | 'archive';
 
 export function isStreamableTrackSource(source: TrackSource): source is Exclude<TrackSource, 'upload'> {
@@ -181,6 +183,8 @@ export interface RoomSnapshot {
   history: RoomHistoryEntry[];
   activity: RoomActivity[];
   picks: UnifiedTrack[];
+  /** Who has read up to where. Missing on servers that do not know about it. */
+  seen?: ChatSeen[];
   serverMs: number;
 }
 
@@ -203,7 +207,20 @@ export interface LyricsPayload {
   language?: string | null;
   /** True when word timing was worked out from line timing rather than supplied. */
   estimated?: boolean;
+  /** True when nobody knows when the lines are sung, and they were only spread over the song. */
+  guessed?: boolean;
+  /** True when the words are from another cut of this song, so they may start early or late. */
+  otherCut?: boolean;
+  /** How people lined these words up with this recording. Missing on servers that cannot keep it. */
+  anchors?: LyricAnchor[];
   error?: string;
+}
+
+/** How far somebody has read. */
+export interface ChatSeen {
+  memberId: string;
+  displayName: string;
+  messageId: string;
 }
 
 export type ControlAction =
@@ -238,6 +255,10 @@ export type WsClientFrame =
   | { type: 'chat.send'; text: string; replyToId?: string | null }
   | { type: 'chat.typing'; isTyping: boolean }
   | { type: 'chat.clear' }
+  | { type: 'chat.seen'; messageId: string }
+  /** This song cannot be played here, e.g. YouTube does not allow it outside its own site. */
+  | { type: 'track.broken'; trackId: string }
+  | { type: 'lyric.line'; trackId: string; sourceId: string; anchors: LyricAnchor[] }
   | { type: 'reaction'; symbol: string }
   | { type: 'doodle.stroke'; stroke: Omit<DoodleStroke, 'memberId' | 'displayName' | 'createdAtMs'> }
   | { type: 'doodle.drawing'; isDrawing: boolean }
@@ -261,6 +282,8 @@ export type WsServerFrame =
   | { type: 'chat.message'; message: ChatMessage }
   | { type: 'chat.typing'; memberId: string; displayName: string; isTyping: boolean }
   | { type: 'chat.cleared' }
+  | ({ type: 'chat.seen' } & ChatSeen)
+  | { type: 'lyric.line'; trackId: string; sourceId: string; anchors: LyricAnchor[]; by: string }
   | { type: 'reaction'; id: string; symbol: string; by: string; memberId: string; atMs: number }
   | { type: 'doodle.patch'; op: 'stroke'; stroke: DoodleStroke }
   | { type: 'doodle.patch'; op: 'undo'; strokeId: string }

@@ -30,6 +30,7 @@ import { ChatPanel } from './ChatPanel';
 import { DrawPanel } from './DrawPanel';
 import { LyricsView } from './LyricsView';
 import { NeedleDrop } from './NeedleDrop';
+import { Tour, tourSeen } from './Tour';
 import { People } from './People';
 import { PocketButton, PocketMode } from './PocketMode';
 import { isTouchPhone, useComeBack, useLockScreen, useStayAwake, useStopsWithScreen } from './phone';
@@ -269,9 +270,9 @@ function Notices() {
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: 'auto', opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
-          className="overflow-hidden"
+          className="relative z-20 shrink-0 overflow-hidden"
         >
-          <div className="mx-4 mb-2 paper flex min-h-13 items-center gap-3 rounded-plate border-[1.5px] border-black py-1.5 pr-1.5 pl-4 lg:mx-8">
+          <div className="mx-4 mb-4 paper flex min-h-13 items-center gap-3 rounded-plate border-[1.5px] border-black py-1.5 pr-1.5 pl-4 lg:mx-8">
             <WarningCircle size={22} weight="fill" className="shrink-0" />
             <p className="flex-1 text-base font-medium">{text}</p>
             {blocked ? (
@@ -335,6 +336,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
   const upcoming = useRoomStore((s) => Math.max(0, s.queue.items.length - Math.max(0, s.queue.index + 1)));
   const unread = useRoomStore((s) => s.unreadChatCount);
   const someoneDrawing = useRoomStore((s) => Object.keys(s.doodleDrawingNames).length > 0);
+  const someoneTyping = useRoomStore((s) => Object.keys(s.typingNames).length > 0);
   const roomName = useRoomStore((s) => s.roomName);
   const mood = useRoomStore((s) => s.roomDescription);
   const canManage = useRoomStore((s) =>
@@ -353,6 +355,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
   const [showSettings, setShowSettings] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [pocket, setPocket] = useState(false);
+  const [touring, setTouring] = useState(() => !tourSeen());
   const stopsWithScreen = useStopsWithScreen();
   const embed = useRef<HTMLDivElement | null>(null);
   const lyricsOpen = wide && wantLyrics && hasLyrics;
@@ -391,7 +394,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
       setSide(s);
       setView(s);
     },
-    paused: showPrefs || showSettings,
+    paused: showPrefs || showSettings || touring,
   });
 
   const invite = async () => {
@@ -467,7 +470,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
               </p>
             )}
           </div>
-          <Button kind="outline" size={wide ? 'md' : 'sm'} onClick={() => void invite()} aria-label="Copy the invite link">
+          <Button kind="outline" size={wide ? 'md' : 'sm'} onClick={() => void invite()} aria-label="Copy the invite link" data-tour="code">
             {copied ? <Check size={20} weight="bold" /> : <LinkSimple size={20} weight="bold" className="max-sm:hidden" />}
             <span className="nums tracking-wider">{formatRoomCode(code)}</span>
           </Button>
@@ -604,7 +607,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
             <NavItem Icon={VinylRecord} label="Now" on={view === 'now'} onClick={() => setView('now')} />
             <NavItem Icon={MicrophoneStage} label="Lyrics" on={view === 'lyrics'} onClick={() => setView('lyrics')} />
             <NavItem Icon={Playlist} label="Queue" on={view === 'queue'} count={upcoming} onClick={() => setView('queue')} />
-            <NavItem Icon={ChatCircle} label="Chat" on={view === 'chat'} count={unread} onClick={() => setView('chat')} />
+            <NavItem Icon={ChatCircle} label="Chat" on={view === 'chat'} count={unread} dot={someoneTyping} onClick={() => setView('chat')} />
             <NavItem Icon={ScribbleLoop} label="Draw" on={view === 'draw'} dot={someoneDrawing} onClick={() => setView('draw')} />
           </nav>
         )}
@@ -616,7 +619,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
             {(
               [
                 { id: 'queue', label: 'Queue', count: upcoming },
-                { id: 'chat', label: 'Chat', count: unread },
+                { id: 'chat', label: 'Chat', count: unread, dot: someoneTyping && side !== 'chat' },
                 { id: 'draw', label: 'Draw', dot: someoneDrawing },
               ] as { id: Side; label: string; count?: number; dot?: boolean }[]
             ).map((t) => (
@@ -634,7 +637,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
               >
                 {t.label}
                 {t.count ? <span className="nums font-sans text-sm text-ink-3">{t.count}</span> : null}
-                {t.dot && <span className="h-2.5 w-2.5 rounded-full bg-accent" title="Someone is drawing" />}
+                {t.dot && <span className="h-2.5 w-2.5 rounded-full bg-accent" title={t.id === 'chat' ? 'Someone is typing' : 'Someone is drawing'} />}
               </button>
             ))}
           </div>
@@ -645,6 +648,15 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
       )}
 
       {arriving && <NeedleDrop onDone={() => setArriving(false)} />}
+      {touring && !arriving && (
+        <Tour
+          onGo={(place) => {
+            if (place !== 'now') setSide(place);
+            setView(place);
+          }}
+          onClose={() => setTouring(false)}
+        />
+      )}
       {pocket && <PocketMode onClose={() => setPocket(false)} />}
       <Toasts wide={wide} />
       {dropping && (
@@ -653,7 +665,14 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
           <p className="display text-[clamp(2.75rem,7vw,6.5rem)]">Drop it, and we all hear it</p>
         </div>
       )}
-      <PrefsSheet open={showPrefs} onClose={() => setShowPrefs(false)} />
+      <PrefsSheet
+        open={showPrefs}
+        onClose={() => setShowPrefs(false)}
+        onTour={() => {
+          setShowPrefs(false);
+          setTouring(true);
+        }}
+      />
       <RoomSettingsSheet
         target={showSettings ? { code, ...settings } : null}
         onClose={() => setShowSettings(false)}

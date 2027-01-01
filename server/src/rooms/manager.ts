@@ -44,6 +44,9 @@ const RESUME_WITHIN_MS = 5 * 60_000;
 /** Leaving before this share of the song counts as not liking it. */
 const SKIP_BEFORE = 0.5;
 
+/** A room nobody visits is cleared after this. There are no accounts, so the code is all people have to come back with. */
+const KEEP_EMPTY_ROOMS_MS = 30 * 24 * 60 * 60_000;
+
 interface MemberSession {
   member: RoomMember;
   token: string;
@@ -53,6 +56,8 @@ interface MemberSession {
   lastReactionAtMs: number;
   /** The next song, once this person's browser has it loaded. */
   preparedTrackId: string | null;
+  /** The last chat message this person has seen. */
+  seenMessageId: string | null;
 }
 
 interface LiveRoom {
@@ -85,6 +90,8 @@ interface LiveRoom {
   picksShown: Set<string>;
   picksRun: number;
   picksTimer: ReturnType<typeof setTimeout> | null;
+  /** Songs that turned out not to play outside YouTube. */
+  brokenIds: Set<string>;
   /** The server went down mid-song. Start again as soon as someone is back. */
   resumeOnReturn: boolean;
   /** One signal per person, kind and song, so holding down a reaction counts once. */
@@ -93,7 +100,7 @@ interface LiveRoom {
 
 function freshPicks(): Pick<
   LiveRoom,
-  'picks' | 'picksLoading' | 'picksForTrackId' | 'picksShown' | 'picksRun' | 'picksTimer' | 'resumeOnReturn' | 'signalsSeen'
+  'picks' | 'picksLoading' | 'picksForTrackId' | 'picksShown' | 'picksRun' | 'picksTimer' | 'brokenIds' | 'resumeOnReturn' | 'signalsSeen'
 > {
   return {
     picks: [],
@@ -102,6 +109,7 @@ function freshPicks(): Pick<
     picksShown: new Set(),
     picksRun: 0,
     picksTimer: null,
+    brokenIds: new Set(),
     resumeOnReturn: false,
     signalsSeen: new Set(),
   };
@@ -302,6 +310,9 @@ export class RoomManager {
       history,
       activity: room.activity,
       picks: room.picks,
+      seen: [...room.members.values()].flatMap((s) =>
+        s.seenMessageId ? [{ memberId: s.member.memberId, displayName: s.member.displayName, messageId: s.seenMessageId }] : [],
+      ),
       serverMs,
     };
   }
@@ -601,6 +612,7 @@ export class RoomManager {
       lastChatAtMs: 0,
       lastReactionAtMs: 0,
       preparedTrackId: null,
+      seenMessageId: null,
     });
     room.tokens.set(token, memberId);
     room.lastActiveAtMs = now;
@@ -653,6 +665,7 @@ export class RoomManager {
       lastChatAtMs: 0,
       lastReactionAtMs: 0,
       preparedTrackId: null,
+      seenMessageId: null,
     };
     room.members.set(saved.memberId, session);
     room.tokens.set(token, saved.memberId);
@@ -956,6 +969,59 @@ export class RoomManager {
   }
 
   /**
+   * A song whose owner only allows it on YouTube itself: put another copy in its place, for
+   * everyone. Without one it is skipped, and the room is told why.
+   */
+  private async replaceIfBroken(room: LiveRoom, track: UnifiedTrack, certain = false): Promise<void> {
+    if (track.source !== 'youtube' || (!certain && !room.brokenIds.has(track.id) && (await this.providers.canPlayHere(track)))) return;
+    room.brokenIds.add(track.id);
+    const copy = await this.providers.anotherCopy(track, room.brokenIds).catch(() => null);
+    const isOn = () => room.playback.track?.id === track.id;
+    const inQueue = room.queue.items.some((t) => t.id === track.id);
+    if (!inQueue && !isOn()) return;
+
+    if (copy) {
+      const swap: UnifiedTrack = { ...copy, fromAutoplay: track.fromAutoplay, reason: track.reason };
+      room.queue = { ...room.queue, seq: room.queue.seq + 1, items: room.queue.items.map((t) => (t.id === track.id ? swap : t)) };
+      if (isOn()) {
+        const now = Date.now();
+        room.playback = {
+          ...room.playback,
+          seq: room.playback.seq + 1,
+          track: swap,
+          queueSeq: room.queue.seq,
+          positionMs: 0,
+          anchorMs: room.playback.isPlaying ? now + this.switchLeadMs(room, swap) : now,
+          effectivePositionMs: 0,
+          updatedAtMs: now,
+        };
+        this.broadcast(room, { type: 'queue', queue: room.queue });
+        this.sendState(room, now);
+        this.broadcastLyricPins(room, swap.id);
+        this.schedulePlaybackTimers(room);
+      } else {
+        room.playback = { ...room.playback, queueSeq: room.queue.seq };
+        this.broadcast(room, { type: 'queue', queue: room.queue });
+      }
+      this.persistRoom(room);
+      return;
+    }
+
+    const message = `"${track.title.slice(0, 60)}" only plays on YouTube itself, so it was skipped.`;
+    this.broadcast(room, { type: 'error', error: 'only_on_youtube', message });
+    if (isOn()) {
+      await this.advanceTrack(room, 'Skipped');
+      return;
+    }
+    const at = room.queue.items.findIndex((t) => t.id === track.id);
+    const items = room.queue.items.filter((_, i) => i !== at);
+    room.queue = { seq: room.queue.seq + 1, index: at < room.queue.index ? room.queue.index - 1 : room.queue.index, items };
+    room.playback = { ...room.playback, queueSeq: room.queue.seq, queueIndex: room.queue.index };
+    this.broadcast(room, { type: 'queue', queue: room.queue });
+    this.persistRoom(room);
+  }
+
+  /**
    * How long to wait before a new song starts, so that everybody hears its first beat
    * together. Short when all of them have it loaded already.
    */
@@ -998,6 +1064,7 @@ export class RoomManager {
         this.sendState(room, now);
         this.broadcastLyricPins(room, nextTrack.id);
         this.schedulePlaybackTimers(room);
+        void this.replaceIfBroken(room, nextTrack);
         this.recordHistory(room, nextTrack, by);
         this.recordActivity(room, 'track', by, `started "${nextTrack.title}"`);
         this.persistRoom(room);
@@ -1280,12 +1347,38 @@ export class RoomManager {
         );
         return;
       }
+      case 'chat.seen': {
+        if (session.seenMessageId === frame.messageId) return;
+        session.seenMessageId = frame.messageId;
+        this.broadcast(room, {
+          type: 'chat.seen',
+          memberId: session.member.memberId,
+          displayName: session.member.displayName,
+          messageId: frame.messageId,
+        });
+        return;
+      }
+      case 'track.broken': {
+        const track = [room.playback.track, ...room.queue.items].find((t) => t?.id === frame.trackId);
+        // Only YouTube songs can be refused like this, and once is enough however many people say so.
+        if (track?.source !== 'youtube' || room.brokenIds.has(track.id)) return;
+        void this.replaceIfBroken(room, track, true);
+        return;
+      }
+      case 'lyric.line': {
+        if (lockedForUser) return;
+        const anchors = frame.anchors.map((a) => ({ songMs: Math.round(a.songMs), lyricMs: Math.round(a.lyricMs) }));
+        this.store.saveLyricAnchors(frame.trackId, frame.sourceId, anchors);
+        this.broadcast(room, { type: 'lyric.line', trackId: frame.trackId, sourceId: frame.sourceId, anchors, by: session.member.displayName });
+        return;
+      }
       case 'chat.clear': {
         if (!session.member.isHost && room.hostOnlyControl) {
           this.send(session.socket, { type: 'error', error: 'host_only', message: 'Only the host can clear chat in Host Mode.' });
           return;
         }
         this.store.clearMessages(room.code);
+        for (const s of room.members.values()) s.seenMessageId = null;
         this.broadcast(room, { type: 'chat.cleared' });
         this.recordActivity(room, 'chat_clear', session.member.displayName, 'cleared the chat');
         return;
@@ -1575,6 +1668,7 @@ export class RoomManager {
         this.sendState(room, now);
         this.broadcastLyricPins(room, clean.id);
         this.schedulePlaybackTimers(room);
+        void this.replaceIfBroken(room, clean);
         this.signal(room, 'queued', clean, by);
         this.recordHistory(room, clean, by);
         this.recordActivity(room, 'track', by, `put on "${clean.title}"`);
@@ -1626,6 +1720,7 @@ export class RoomManager {
           this.schedulePlaybackTimers(room);
           this.recordHistory(room, first, by);
         }
+        for (const t of additions) void this.replaceIfBroken(room, t);
         for (const t of additions.slice(0, 8)) this.signal(room, 'queued', t, by);
         this.recordActivity(room, 'queue_add', by, `added "${additions[0]!.title}"`);
         this.persistRoom(room);
@@ -1722,7 +1817,7 @@ export class RoomManager {
         }
       }
     }
-    const cutoff = now - 24 * 60 * 60_000;
+    const cutoff = now - KEEP_EMPTY_ROOMS_MS;
     const expired = this.store.listExpiredRooms(cutoff);
     for (const code of expired) {
       const live = this.rooms.get(code);

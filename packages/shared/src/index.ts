@@ -4,3 +4,4 @@ export * from './fade.js';
 export * from './queue.js';
 export * from './protocol.js';
 export * from './steer.js';
+export * from './lyricLine.js';

@@ -215,7 +215,7 @@ export function DrawPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 px-4 pb-4">
-      <div className="relative min-h-[240px] flex-1 overflow-hidden rounded-plate" style={{ backgroundColor: PAPER }}>
+      <div data-tour="draw" className="relative min-h-[240px] flex-1 overflow-hidden rounded-plate" style={{ backgroundColor: PAPER }}>
         <canvas
           ref={canvasRef}
           aria-label="Shared drawing"

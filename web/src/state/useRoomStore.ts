@@ -14,6 +14,9 @@ import {
   type ControlAction,
   type DoodleStroke,
   type JoinRoomResponse,
+  addAnchor,
+  type ChatSeen,
+  type LyricAnchor,
   type LyricPin,
   type LyricsPayload,
   type RoomActivity,
@@ -117,6 +120,8 @@ export interface RoomStoreState {
   doodleDrawingNames: Record<string, string>;
   floatingDoodles: DoodleStroke[];
   lyricPins: LyricPin[];
+  /** Who has read up to where, by member. Null when the server does not know about it. */
+  seen: Record<string, ChatSeen> | null;
   uploads: UnifiedTrack[];
   history: RoomHistoryEntry[];
   activity: RoomActivity[];
@@ -146,6 +151,11 @@ export interface RoomStoreState {
   lyrics: LyricsPayload | null;
   lyricsLoading: boolean;
   lyricOffsetSec: number;
+  /** How the room lined these words up with this recording. Null when the server cannot keep it. */
+  lyricAnchors: LyricAnchor[] | null;
+  /** Say that this line is being sung at this moment of the song. It moves the words for everyone. */
+  lineUpLyrics: (songMs: number, lyricMs: number) => void;
+  clearLyricLine: () => void;
   setLyricOffsetSec: (sec: number) => void;
 
   // Songs the server thinks fit next, shared by the whole room
@@ -179,6 +189,8 @@ export interface RoomStoreState {
   sendTyping: (isTyping: boolean) => void;
   clearChat: () => void;
   setChatVisible: (visible: boolean) => void;
+  /** Everything up to this message has been on screen. */
+  markSeen: (messageId: string) => void;
   clearUnreadChat: () => void;
   sendReaction: (symbol: string) => void;
   sendDoodleStroke: (stroke: Omit<DoodleStroke, 'memberId' | 'displayName' | 'createdAtMs'>) => void;
@@ -392,15 +404,21 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     if (!isEmbedTrack(s.playback.track, s.youtubeMode)) return;
     set((cur) => ({
       playheadSec: sec,
-      durationSec: dur > 0 ? dur : cur.playback.track?.durationSec ?? cur.durationSec,
+      // An advert before the song makes the player count itself longer, so trust the song's own length.
+      durationSec: cur.playback.track?.durationSec ?? (dur > 0 ? dur : cur.durationSec),
     }));
   };
   youtubeEmbed.onStatusChange = (status, error) => {
     const s = get();
     if (!isEmbedTrack(s.playback.track, s.youtubeMode)) return;
     // A slow start can look like the browser blocking sound. Once it plays, it was not blocked,
-    // and leaving the flag up would switch off staying in sync.
-    set({ audioStatus: status, audioError: error ?? null, ...(status === 'playing' ? { autoplayBlocked: false } : {}) });
+    // and leaving the flag up would switch off staying in sync. The same goes for a song that
+    // cannot play at all: that is the song's fault, not the browser's.
+    set({ audioStatus: status, audioError: error ?? null, ...(status === 'playing' || status === 'error' ? { autoplayBlocked: false } : {}) });
+  };
+  // The owner only allows this one on YouTube itself. The server puts another copy on for everyone.
+  youtubeEmbed.onRefused = (trackId) => {
+    if (get().seen) sendFrame({ type: 'track.broken', trackId });
   };
   youtubeEmbed.onAutoplayBlocked = () => {
     const s = get();
@@ -601,6 +619,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           messages: r.messages,
           doodles: r.doodles,
           lyricPins: r.lyricPins,
+          seen: r.seen ? Object.fromEntries(r.seen.map((x) => [x.memberId, x])) : null,
           uploads: r.uploads,
           history: r.history,
           activity: r.activity,
@@ -693,7 +712,21 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         return;
       }
       case 'chat.cleared': {
-        set({ messages: [], unreadChatCount: 0, typingNames: {} });
+        set((s) => ({ messages: [], unreadChatCount: 0, typingNames: {}, seen: s.seen && {} }));
+        return;
+      }
+      case 'chat.seen': {
+        const { memberId, displayName, messageId } = frame;
+        set((s) => ({ seen: { ...s.seen, [memberId]: { memberId, displayName, messageId } } }));
+        return;
+      }
+      case 'lyric.line': {
+        const s = get();
+        if (s.playback.track?.id !== frame.trackId || s.lyrics?.sourceId !== frame.sourceId) return;
+        set({ lyricAnchors: frame.anchors });
+        if (frame.by !== s.you?.displayName) {
+          s.pushToast({ title: frame.anchors.length ? `${frame.by} lined the words up` : `${frame.by} put the words back`, tone: 'neutral' });
+        }
         return;
       }
       case 'chat.typing': {
@@ -905,6 +938,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       chatVisible: false,
       doodles: data.room.doodles,
       lyricPins: data.room.lyricPins,
+      seen: data.room.seen ? Object.fromEntries(data.room.seen.map((x) => [x.memberId, x])) : null,
       uploads: data.room.uploads,
       history: data.room.history,
       activity: data.room.activity,
@@ -1068,6 +1102,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     doodleDrawingNames: {},
     floatingDoodles: [],
     lyricPins: [],
+    seen: null,
     uploads: [],
     history: [],
     activity: [],
@@ -1095,6 +1130,21 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     lyricsLoading: false,
     lyricOffsetSec: 0,
     setLyricOffsetSec: (sec) => set({ lyricOffsetSec: sec }),
+    lyricAnchors: null,
+    lineUpLyrics: (songMs, lyricMs) => {
+      const { lyrics, lyricAnchors, playback } = get();
+      if (!lyrics || !lyricAnchors || !playback.track) return;
+      const at = { songMs: Math.max(0, Math.round(songMs)), lyricMs: Math.max(0, Math.round(lyricMs)) };
+      const anchors = addAnchor(lyricAnchors, at, Boolean(lyrics.guessed));
+      set({ lyricAnchors: anchors, lyricOffsetSec: 0 });
+      sendFrame({ type: 'lyric.line', trackId: playback.track.id, sourceId: lyrics.sourceId, anchors });
+    },
+    clearLyricLine: () => {
+      const { lyrics, playback } = get();
+      if (!lyrics || !playback.track) return;
+      set({ lyricAnchors: [], lyricOffsetSec: 0 });
+      sendFrame({ type: 'lyric.line', trackId: playback.track.id, sourceId: lyrics.sourceId, anchors: [] });
+    },
 
     picks: [],
     picksLoading: false,
@@ -1300,6 +1350,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         doodleDrawingNames: {},
         floatingDoodles: [],
         lyricPins: [],
+        seen: null,
         uploads: [],
         history: [],
         activity: [],
@@ -1417,6 +1468,12 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     clearChat: () => sendFrame({ type: 'chat.clear' }),
     setChatVisible: (visible) => set((s) => ({ chatVisible: visible, unreadChatCount: visible ? 0 : s.unreadChatCount })),
     clearUnreadChat: () => set({ unreadChatCount: 0 }),
+    markSeen: (messageId) => {
+      const { seen, you } = get();
+      if (!seen || !you || seen[you.memberId]?.messageId === messageId) return;
+      set({ seen: { ...seen, [you.memberId]: { memberId: you.memberId, displayName: you.displayName, messageId } } });
+      sendFrame({ type: 'chat.seen', messageId });
+    },
     sendReaction: (symbol) => sendFrame({ type: 'reaction', symbol }),
     sendDoodleStroke: (stroke) => sendFrame({ type: 'doodle.stroke', stroke }),
     sendDoodleDrawing: (isDrawing) => sendFrame({ type: 'doodle.drawing', isDrawing }),
@@ -1495,17 +1552,18 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           artist: track.artist,
           ...(track.durationSec ? { durationSec: String(Math.round(track.durationSec)) } : {}),
           ...(pick > 0 ? { pick: String(pick) } : {}),
+          trackId: track.id,
           ...(usePrefs.getState().lyricScript === 'latin' ? { script: 'latin' } : {}),
         });
         const res = await fetch(apiUrl(`/api/lyrics?${q.toString()}`));
         if (!res.ok) throw new Error('Lyrics unavailable');
         const payload = (await res.json()) as LyricsPayload;
         if (get().playback.track?.id === track.id) {
-          set({ lyrics: payload, lyricsLoading: false });
+          set({ lyrics: payload, lyricAnchors: payload.anchors ?? null, lyricsLoading: false });
         }
       } catch {
         if (get().playback.track?.id === track.id) {
-          set({ lyrics: null, lyricsLoading: false });
+          set({ lyrics: null, lyricAnchors: null, lyricsLoading: false });
         }
       }
     },

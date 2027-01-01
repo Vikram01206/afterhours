@@ -1,10 +1,10 @@
 import { ArrowDown, ArrowUp } from '@phosphor-icons/react';
 import { GROUNDS, groundColour } from '../lib/light';
 import { SOURCE_INFO, usePrefs } from '../lib/prefs';
-import { Choice, IconButton, Sheet, Toggle } from './ui';
+import { Button, Choice, IconButton, Sheet, Toggle } from './ui';
 
 /** Settings for this listener only. Nobody else in the room is affected. */
-export function PrefsSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function PrefsSheet({ open, onClose, onTour }: { open: boolean; onClose: () => void; onTour?: () => void }) {
   const { quality, setQuality, sources, toggleSource, moveSource, light, setLight, lyricScript, setLyricScript } = usePrefs();
   return (
     <Sheet open={open} onClose={onClose} title="Just for you" note="These change what you hear and see, not the room.">
@@ -109,6 +109,12 @@ export function PrefsSheet({ open, onClose }: { open: boolean; onClose: () => vo
         )}
         {light !== 'song' && <p className="mt-2 text-sm text-ink-3">{light}</p>}
       </section>
+
+      {onTour && (
+        <Button kind="outline" className="mt-7 w-full" onClick={onTour}>
+          Show me around again
+        </Button>
+      )}
     </Sheet>
   );
 }

@@ -550,7 +550,7 @@ async function bootApp(): Promise<void> {
   });
 
   // ── Lyrics Proxy (server-side race, 12h SQLite cache) ───────────────────
-  app.get<{ Querystring: { title?: string; artist?: string; durationSec?: string; source?: string; script?: string; pick?: string } }>(
+  app.get<{ Querystring: { title?: string; artist?: string; durationSec?: string; source?: string; script?: string; pick?: string; trackId?: string } }>(
     '/api/lyrics',
     async (req, reply) => {
       if (!limiter.allow(`lyrics:${req.ip}`, 40, 60_000)) {
@@ -566,7 +566,8 @@ async function bootApp(): Promise<void> {
         script: req.query.script ?? null,
         pick: Math.min(5, Math.max(0, Math.trunc(Number(req.query.pick) || 0))),
       });
-      return payload;
+      const trackId = (req.query.trackId ?? '').slice(0, 200);
+      return { ...payload, anchors: trackId ? store.getLyricAnchors(trackId, payload.sourceId) : [] };
     },
   );
 

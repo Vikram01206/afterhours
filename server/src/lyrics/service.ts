@@ -2,7 +2,7 @@ import type { LyricsPayload } from '@afterhours/shared';
 import type { RoomStore } from '../db/store.js';
 import { baseTitle, norm, primaryArtist, similarity } from '../reco/text.js';
 import { enrich, inEnglishLetters, plainText } from './compose.js';
-import { indicLanguage, romanise } from './romanise.js';
+import { indicLanguage, romanise, syllables } from './romanise.js';
 
 /**
  * Server-side lyrics race modeled on BitChord's app/src/lyrics/ architecture.
@@ -20,6 +20,11 @@ interface Wanted {
   artists: string[];
   duration: number | null;
 }
+
+/** An answer, and how much longer or shorter its recording is than ours. */
+type Found = LyricsPayload & { gapSec?: number | null };
+
+const gapOf = (got: number | undefined, want: Wanted): number | null => (got && want.duration ? Math.abs(got - want.duration) : null);
 
 const LANGUAGE_TAG = /\s+-\s+(?:tamil|hindi|telugu|malayalam|kannada|english|punjabi|bengali)(?:\s+version)?\s*$/i;
 
@@ -172,6 +177,31 @@ function buildUnsyncedTtml(plainText: string): string {
   return `<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="None">\n<body><div>\n${paragraphs}\n</div></body>\n</tt>`;
 }
 
+/** When nobody knows the timing, share the song out between the lines by how long each takes to sing. */
+export function guessLines(text: string, durationSec: number): string {
+  const rows = text.split(/\r?\n/).map((l) => l.trim());
+  const weigh = (l: string) => (l ? l.split(/\s+/).reduce((n, w) => n + syllables(w), 0) + 2 : 3);
+  const total = rows.reduce((n, l) => n + weigh(l), 0);
+  const from = Math.min(20, durationSec * 0.08) * 1000;
+  const span = durationSec * 940 - from;
+  let at = from;
+  const body = rows
+    .map((l) => {
+      const begin = at;
+      at += (span * weigh(l)) / Math.max(1, total);
+      return l ? `<p begin="${msToTtmlTime(begin)}" end="${msToTtmlTime(at)}">${escapeXml(l)}</p>` : '';
+    })
+    .filter(Boolean)
+    .join('\n');
+  return `<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Line">\n<body><div>\n${body}\n</div></body>\n</tt>`;
+}
+
+/** When the last line stops, in seconds. */
+function lastWordAt(ttml: string): number | null {
+  const ends = [...ttml.matchAll(/<p\b[^>]*\bend="([^"]+)"/g)].map((m) => m[1]!.replace(/s$/, '').split(':').reduce((n, p) => n * 60 + (Number(p) || 0), 0));
+  return ends.length > 0 ? Math.max(...ends) : null;
+}
+
 async function fetchJson<T>(url: string, headers: Record<string, string> = {}): Promise<T | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -231,16 +261,25 @@ export class LyricsService {
       duration: params.durationSec ? Math.round(params.durationSec) : null,
     };
     const latin = params.script === 'latin';
-    const cacheKey = `v3::${norm(want.title)}::${norm(want.artists.join(' '))}::${want.duration ?? 0}::${params.preferredSource ?? 'auto'}::${latin ? 'latin' : 'native'}::${params.pick ?? 0}`;
+    const cacheKey = `v4::${norm(want.title)}::${norm(want.artists.join(' '))}::${want.duration ?? 0}::${params.preferredSource ?? 'auto'}::${latin ? 'latin' : 'native'}::${params.pick ?? 0}`;
     const cached = this.store.getCachedLyrics(cacheKey, CACHE_TTL_MS);
     if (cached) return cached;
 
-    const winner = await this.best(want, latin, params.pick ?? 0);
+    let winner = await this.best(want, latin, params.pick ?? 0);
+    // A music video can run longer than the record. Its words are right even when its length is not.
+    if (!winner && want.duration) {
+      winner = await this.best({ ...want, duration: null }, latin, params.pick ?? 0);
+      if (winner) winner.otherCut = true;
+    }
     if (!winner) {
       return { sourceId: 'none', sourceLabel: 'No lyrics found', wordSynced: false, synced: false, ttml: null, plainText: null };
     }
-    let payload = winner;
-    if (payload.ttml && payload.synced) {
+    const { gapSec, ...found } = winner;
+    let payload: LyricsPayload = { ...found, otherCut: Boolean(winner.otherCut) || (gapSec ?? 0) > 4 };
+    if (payload.ttml && !payload.synced && payload.plainText && want.duration) {
+      payload = { ...payload, ttml: guessLines(payload.plainText, want.duration), guessed: true };
+    }
+    if (payload.ttml && (payload.synced || payload.guessed)) {
       const full = enrich(payload.ttml);
       payload = {
         ...payload,
@@ -254,10 +293,10 @@ export class LyricsService {
   }
 
   /** Ask every source at once and take the best answer that is really this song. */
-  private best(want: Wanted, latin: boolean, pick: number): Promise<LyricsPayload | null> {
+  private best(want: Wanted, latin: boolean, pick: number): Promise<Found | null> {
     const first = want.artists[0] ?? '';
     const second = want.artists[1];
-    const asks: Promise<LyricsPayload | null>[] = [
+    const asks: Promise<Found | null>[] = [
       this.fromLrcRed(want),
       this.fromLyricsPlus(want, first),
       // Film songs are often filed under a singer rather than the composer
@@ -268,7 +307,7 @@ export class LyricsService {
     ];
 
     return new Promise((resolve) => {
-      const found: LyricsPayload[] = [];
+      const found: Found[] = [];
       let left = asks.length;
       let timer: ReturnType<typeof setTimeout> | null = null;
       const settle = () => {
@@ -276,9 +315,12 @@ export class LyricsService {
         // For an Indian song, its own script beats letters borrowed from English, and then
         // real word timing beats line timing. In English only the timing matters.
         const indian = found.some((f) => f.ttml && indicLanguage(plainText(f.ttml)));
-        const score = (f: LyricsPayload) => {
+        const score = (f: Found) => {
           const native = f.ttml ? Boolean(indicLanguage(plainText(f.ttml))) : false;
-          return (f.wordSynced ? 30 : f.synced ? 20 : 0) + (indian && native !== latin ? 40 : 0);
+          // Words timed to another cut of the song are worse than plainer ones timed to this one.
+          const end = f.synced && f.ttml && want.duration ? lastWordAt(f.ttml) : null;
+          const wrongCut = Math.min(25, Math.max(0, (f.gapSec ?? 0) - 2) * 3) + (end && end > want.duration! + 3 ? 30 : 0);
+          return (f.wordSynced ? 30 : f.synced ? 20 : 0) + (indian && native !== latin ? 40 : 0) - wrongCut;
         };
         // Two sources often carry the same words, and offering those again would not help.
         const seen = new Set<string>();
@@ -303,7 +345,7 @@ export class LyricsService {
     });
   }
 
-  private async fromLrcRed(want: Wanted): Promise<LyricsPayload | null> {
+  private async fromLrcRed(want: Wanted): Promise<Found | null> {
     type Hit = { isrc?: string; title?: string; artist?: string; duration?: number };
     const q = new URLSearchParams({ q: `${want.title} ${want.artists[0] ?? ''}`.trim() });
     const search = await fetchJson<{ results?: Hit[] } | Hit[]>(`https://lrc.red/api/search?${q.toString()}`);
@@ -316,6 +358,7 @@ export class LyricsService {
     return {
       sourceId: 'lrc-red',
       sourceLabel: 'lrc.red',
+      gapSec: gapOf(hit.duration, want),
       wordSynced,
       synced: true,
       ttml,
@@ -387,9 +430,10 @@ export class LyricsService {
     return null;
   }
 
-  private async fromLrcLib(want: Wanted): Promise<LyricsPayload | null> {
+  private async fromLrcLib(want: Wanted): Promise<Found | null> {
     const chosen = await this.searchLrcLib(want);
     if (!chosen) return null;
+    const gapSec = gapOf(chosen.duration, want);
     if (chosen.syncedLyrics) {
       const parsed = parseLrcToTtml(chosen.syncedLyrics);
       if (parsed) {
@@ -399,6 +443,7 @@ export class LyricsService {
           wordSynced: parsed.wordSynced,
           synced: true,
           ttml: parsed.ttml,
+          gapSec,
           plainText: chosen.plainLyrics ?? null,
         };
       }
@@ -410,13 +455,14 @@ export class LyricsService {
         wordSynced: false,
         synced: false,
         ttml: buildUnsyncedTtml(chosen.plainLyrics),
+        gapSec,
         plainText: chosen.plainLyrics,
       };
     }
     return null;
   }
 
-  private async searchLrcLib(want: Wanted): Promise<{ syncedLyrics?: string; plainLyrics?: string } | null> {
+  private async searchLrcLib(want: Wanted): Promise<{ syncedLyrics?: string; plainLyrics?: string; duration?: number } | null> {
     type Hit = { trackName?: string; artistName?: string; duration?: number; syncedLyrics?: string; plainLyrics?: string };
     const queries = [
       new URLSearchParams({ track_name: want.title, artist_name: want.artists[0] ?? '' }),
@@ -426,11 +472,12 @@ export class LyricsService {
     const hits = lists
       .flatMap((l) => l ?? [])
       .filter((h) => isSameSong({ title: h.trackName, artist: h.artistName, duration: h.duration }, want));
-    const rank = (h: Hit) => (h.syncedLyrics ? 20 : 0) + (indicLanguage(h.syncedLyrics ?? h.plainLyrics ?? '') ? 10 : 0);
+    const rank = (h: Hit) =>
+      (h.syncedLyrics ? 20 : 0) + (indicLanguage(h.syncedLyrics ?? h.plainLyrics ?? '') ? 10 : 0) - Math.min(9, gapOf(h.duration, want) ?? 0);
     return hits.sort((a, b) => rank(b) - rank(a))[0] ?? null;
   }
 
-  private async fromKuGou(want: Wanted, artist: string): Promise<LyricsPayload | null> {
+  private async fromKuGou(want: Wanted, artist: string): Promise<Found | null> {
     const { title, duration } = want;
     const q = new URLSearchParams({
       ver: '1',
@@ -458,6 +505,7 @@ export class LyricsService {
     return {
       sourceId: 'kugou',
       sourceLabel: 'KuGou',
+      gapSec: gapOf(hit.duration ? hit.duration / 1000 : undefined, want),
       wordSynced: parsed.wordSynced,
       synced: true,
       ttml: parsed.ttml,

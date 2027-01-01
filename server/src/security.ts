@@ -234,6 +234,14 @@ export const wsClientFrameSchema = z.union([
   z.object({ type: z.literal('vote.skip') }),
   z.object({ type: z.literal('chat.send'), text: z.string().min(1).max(600), replyToId: z.string().max(80).nullable().optional() }),
   z.object({ type: z.literal('chat.typing'), isTyping: z.boolean() }),
+  z.object({ type: z.literal('chat.seen'), messageId: z.string().min(1).max(80) }),
+  z.object({ type: z.literal('track.broken'), trackId: z.string().min(1).max(200) }),
+  z.object({
+    type: z.literal('lyric.line'),
+    trackId: z.string().min(1).max(200),
+    sourceId: z.string().min(1).max(40),
+    anchors: z.array(z.object({ songMs: finiteNonNeg, lyricMs: finiteNonNeg })).max(60),
+  }),
   z.object({ type: z.literal('chat.clear') }),
   z.object({ type: z.literal('reaction'), symbol: z.string().min(1).max(20) }),
   z.object({

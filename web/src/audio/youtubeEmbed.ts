@@ -209,6 +209,8 @@ class YouTubeEmbedController {
   onTimeUpdate?: (sec: number, durationSec: number) => void;
   onStatusChange?: (status: 'idle' | 'loading' | 'playing' | 'paused' | 'error', error?: string) => void;
   onAutoplayBlocked?: () => void;
+  /** This song cannot be played outside YouTube, or is gone. */
+  onRefused?: (trackId: string) => void;
   /** The next song is loaded and waiting at its first beat. */
   onPrepared?: (trackId: string) => void;
 
@@ -299,11 +301,11 @@ class YouTubeEmbedController {
           },
           onError: (e) => {
             if (deck.player !== player) return;
-            deck.error =
-              e.data === 101 || e.data === 150
-                ? 'The owner disabled external embeds for this YouTube video — switch track or upload an MP3.'
-                : 'Unable to load this YouTube track right now.';
+            const refused = e.data === 100 || e.data === 101 || e.data === 150;
+            deck.error = refused ? 'This one only plays on YouTube. Looking for another copy.' : 'This song would not load. Try another one.';
             if (deck === this.front) this.onStatusChange?.('error', deck.error);
+            // Also for a song that is only getting ready, so it is sorted out before its turn.
+            if (refused && deck.trackId) this.onRefused?.(deck.trackId);
           },
         },
       });

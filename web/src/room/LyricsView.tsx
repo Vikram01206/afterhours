@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, PushPin } from '@phosphor-icons/react';
-import { formatTime } from '@afterhours/shared';
+import { formatTime, lyricTimeAt, songTimeAt } from '@afterhours/shared';
 import { Avatar, Button, IconButton } from '../components/ui';
 import { audioEngine } from '../audio/engine';
 import { youtubeEmbed } from '../audio/youtubeEmbed';
@@ -15,6 +15,10 @@ function nowSec(): number {
     ? youtubeEmbed.currentTimeSec
     : audioEngine.currentTimeSec;
 }
+
+/** People tap a moment after they hear it. */
+const TAP_LATE_MS = 250;
+const NO_ANCHORS: never[] = [];
 
 const FONT =
   '"Young Serif", "Noto Serif Tamil", "Noto Serif Devanagari", "Noto Serif Telugu", "Noto Serif Kannada", "Noto Serif Bengali", "Noto Serif Gurmukhi", "Noto Serif Malayalam", "Noto Serif Gujarati", Georgia, serif';
@@ -60,6 +64,9 @@ export function LyricsView() {
   const setOffset = useRoomStore((s) => s.setLyricOffsetSec);
   const sendControl = useRoomStore((s) => s.sendControl);
   const pinLyric = useRoomStore((s) => s.pinLyric);
+  const anchors = useRoomStore((s) => s.lyricAnchors);
+  const lineUp = useRoomStore((s) => s.lineUpLyrics);
+  const clearLine = useRoomStore((s) => s.clearLyricLine);
   const locked = useLocked();
   const script = usePrefs((s) => s.lyricScript);
   const refetch = useRoomStore((s) => s.fetchLyricsFor);
@@ -76,12 +83,20 @@ export function LyricsView() {
 
   const host = useRef<HTMLDivElement | null>(null);
   const el = useRef<(HTMLElement & Record<string, unknown>) | null>(null);
-  const live = useRef({ locked, offset });
-  live.current = { locked, offset };
+  const [lining, setLining] = useState(false);
+  const [taps, setTaps] = useState(0);
+  const live = useRef({ locked, offset, anchors, lining });
+  live.current = { locked, offset, anchors, lining };
   const [pinning, setPinning] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [pick, setPick] = useState(0);
-  useEffect(() => setPick(0), [track?.id]);
+  useEffect(() => {
+    setPick(0);
+    setLining(false);
+  }, [track?.id]);
+
+  /** Where the words should be right now, in their own time. */
+  const wordsNow = () => Math.max(0, lyricTimeAt(nowSec() * 1000, live.current.anchors ?? NO_ANCHORS) + live.current.offset * 1000);
 
   const activePin = useMemo(() => {
     const ms = playhead * 1000;
@@ -108,13 +123,19 @@ export function LyricsView() {
       node.showRomanization = script === 'both';
       // The element reads its lyrics when it is attached, so they go in first.
       node.ttml = lyrics.ttml;
-      node.currentTime = Math.max(0, (nowSec() + live.current.offset) * 1000);
+      node.currentTime = wordsNow();
       Object.assign(node.style, { display: 'block', width: '100%', height: '100%' });
       node.addEventListener('line-click', (ev: Event) => {
         const d = (ev as CustomEvent<{ timestamp?: number; time?: number }>).detail;
         const at = d?.timestamp ?? d?.time;
         if (typeof at !== 'number' || live.current.locked) return;
-        sendControl({ action: 'seek', positionMs: Math.max(0, Math.round(at - live.current.offset * 1000)) });
+        if (live.current.lining) {
+          lineUp(nowSec() * 1000 - TAP_LATE_MS, at);
+          setTaps((n) => n + 1);
+          return;
+        }
+        const songMs = songTimeAt(at - live.current.offset * 1000, live.current.anchors ?? NO_ANCHORS);
+        sendControl({ action: 'seek', positionMs: Math.max(0, Math.round(songMs)) });
       });
       host.current.appendChild(node);
       el.current = node;
@@ -128,17 +149,23 @@ export function LyricsView() {
     return () => {
       cancelled = true;
     };
-  }, [lyrics?.ttml, track?.id, track?.title, track?.artist, sendControl, script]);
+  }, [lyrics?.ttml, track?.id, track?.title, track?.artist, sendControl, lineUp, script]);
 
   useEffect(() => {
     let raf = 0;
     const tick = () => {
-      if (el.current) el.current.currentTime = Math.max(0, (nowSec() + offset) * 1000);
+      if (el.current) el.current.currentTime = wordsNow();
       if (isPlaying) raf = requestAnimationFrame(tick);
     };
     tick();
     return () => cancelAnimationFrame(raf);
-  }, [isPlaying, offset, lyrics?.ttml]);
+  }, [isPlaying, offset, anchors, lyrics?.ttml]);
+
+  const timed = Boolean(lyrics?.synced || lyrics?.guessed);
+  const canLineUp = timed && anchors !== null && !locked;
+  const lined = (anchors?.length ?? 0) > 0;
+  // Nobody knows if these fit this recording, so say so and offer the fix.
+  const unsure = canLineUp && !lined && Boolean(lyrics?.guessed || lyrics?.otherCut);
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -167,9 +194,41 @@ export function LyricsView() {
         </div>
       )}
 
+      {unsure && !lining && (
+        <p className="shrink-0 pt-1 text-sm text-ink-2">
+          {lyrics?.guessed ? 'Nobody has timed these words yet, so this is a guess.' : 'These words are from another cut, so they may be early or late.'} Press Line up to fix it.
+        </p>
+      )}
       {lyrics?.ttml && (
         <div className="flex h-12 shrink-0 items-center justify-between gap-2">
-          {pinning !== null ? (
+          {lining ? (
+            <div className="flex w-full items-center gap-2" role="status">
+              <p className="min-w-0 flex-1 text-base leading-tight font-medium">
+                {lyrics.guessed
+                  ? taps === 0
+                    ? 'Tap each line as you hear it.'
+                    : `${taps} lined up. More taps make it better.`
+                  : taps === 0
+                    ? 'Tap the line you hear right now.'
+                    : 'Lined up for everyone. Tap again if it is still off.'}
+              </p>
+              {lined && (
+                <Button
+                  size="sm"
+                  kind="quiet"
+                  onClick={() => {
+                    clearLine();
+                    setTaps(0);
+                  }}
+                >
+                  Undo
+                </Button>
+              )}
+              <Button size="sm" onClick={() => setLining(false)}>
+                Done
+              </Button>
+            </div>
+          ) : pinning !== null ? (
             <form
               className="flex w-full items-center gap-2"
               onSubmit={(e) => {
@@ -194,7 +253,7 @@ export function LyricsView() {
             </form>
           ) : (
             <>
-              <span className="flex gap-2">
+              <span className="flex gap-1.5 sm:gap-2">
                 <Button size="sm" kind="outline" aria-label="Pin a note here" onClick={() => setPinning(playhead)}>
                   <PushPin size={17} />
                   <span className="max-sm:hidden">Pin a note</span>
@@ -202,16 +261,30 @@ export function LyricsView() {
                 <Button
                   size="sm"
                   kind="outline"
+                  aria-label="Wrong words? Try others"
                   onClick={() => {
                     if (!track) return;
                     setPick(pick + 1);
                     void refetch(track, pick + 1);
                   }}
                 >
-                  Wrong words?
+                  Wrong<span className="max-sm:hidden"> words</span>?
                 </Button>
+                {canLineUp && (
+                  <Button
+                    size="sm"
+                    kind={unsure ? 'primary' : 'outline'}
+                    aria-label="Line the words up with the song"
+                    onClick={() => {
+                      setTaps(0);
+                      setLining(true);
+                    }}
+                  >
+                    Line up
+                  </Button>
+                )}
               </span>
-              {lyrics.synced && (
+              {timed && (
                 <span className="nums flex items-center text-sm text-ink-2" title="Shift the lyrics if they run early or late">
                   <IconButton label="Lyrics later" size={36} onClick={() => setOffset(Number((offset - 0.1).toFixed(1)))}>
                     <Minus size={16} />

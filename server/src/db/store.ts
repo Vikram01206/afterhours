@@ -5,6 +5,7 @@ import type {
   AuthUser,
   ChatMessage,
   DoodleStroke,
+  LyricAnchor,
   LyricPin,
   LyricsPayload,
   RoomHistoryEntry,
@@ -88,6 +89,9 @@ export interface RoomStore {
   listLyricPins(roomCode: string, trackId?: string): LyricPin[];
   getCachedLyrics(cacheKey: string, maxAgeMs: number): LyricsPayload | null;
   setCachedLyrics(cacheKey: string, payload: LyricsPayload): void;
+  /** How people lined the words from one source up with one recording. */
+  getLyricAnchors(trackId: string, sourceId: string): LyricAnchor[];
+  saveLyricAnchors(trackId: string, sourceId: string, anchors: readonly LyricAnchor[]): void;
   getArtistFacts(key: string, maxAgeMs: number): string | null;
   saveArtistFacts(key: string, json: string): void;
   listExpiredRooms(cutoffMs: number): string[];
@@ -205,6 +209,11 @@ export class SqliteRoomStore implements RoomStore {
         FOREIGN KEY (room_code) REFERENCES rooms(code) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS lyric_lines (
+        song_key TEXT PRIMARY KEY,
+        anchors_json TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS artist_facts (
         artist_key TEXT PRIMARY KEY,
         facts_json TEXT NOT NULL,
@@ -604,6 +613,27 @@ export class SqliteRoomStore implements RoomStore {
          ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at_ms = excluded.fetched_at_ms`,
       )
       .run(cacheKey, JSON.stringify(payload), Date.now());
+  }
+
+  getLyricAnchors(trackId: string, sourceId: string): LyricAnchor[] {
+    const row = this.db.prepare('SELECT anchors_json FROM lyric_lines WHERE song_key = ?').get(`${trackId}|${sourceId}`) as
+      | { anchors_json: string }
+      | undefined;
+    return row ? (JSON.parse(row.anchors_json) as LyricAnchor[]) : [];
+  }
+
+  saveLyricAnchors(trackId: string, sourceId: string, anchors: readonly LyricAnchor[]): void {
+    const key = `${trackId}|${sourceId}`;
+    if (anchors.length === 0) {
+      this.db.prepare('DELETE FROM lyric_lines WHERE song_key = ?').run(key);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO lyric_lines (song_key, anchors_json, updated_at_ms) VALUES (?, ?, ?)
+         ON CONFLICT(song_key) DO UPDATE SET anchors_json = excluded.anchors_json, updated_at_ms = excluded.updated_at_ms`,
+      )
+      .run(key, JSON.stringify(anchors), Date.now());
   }
 
   getArtistFacts(key: string, maxAgeMs: number): string | null {

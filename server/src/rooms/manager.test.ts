@@ -44,7 +44,7 @@ describe('changing songs', () => {
     vi.useFakeTimers({ now: 1_800_000_000_000 });
     people.length = 0;
     const store = new SqliteRoomStore(join(mkdtempSync(join(tmpdir(), 'afterhours-')), 'test.sqlite'));
-    rooms = new RoomManager(store, {} as StorageAdapter, {} as ProviderRegistry, { pick: async () => [] } as unknown as RecoEngine);
+    rooms = new RoomManager(store, {} as StorageAdapter, { canPlayHere: async () => true } as unknown as ProviderRegistry, { pick: async () => [] } as unknown as RecoEngine);
     const first = await rooms.createRoom({ displayName: 'V', openAccess: true });
     const second = await rooms.joinRoom(first.code, 'Meera');
     for (const { token } of [first, second]) {
@@ -113,5 +113,34 @@ describe('changing songs', () => {
     expect(people[0]!.last!.isPlaying).toBe(true);
     vi.advanceTimersByTime(1000);
     expect(people[0]!.last!.isPlaying).toBe(false);
+  });
+});
+
+describe('songs that only play on YouTube itself', () => {
+  const copy = { ...song('copy'), title: 'Song a' };
+  const setup = async (anotherCopy: () => Promise<UnifiedTrack | null>) => {
+    const store = new SqliteRoomStore(join(mkdtempSync(join(tmpdir(), 'afterhours-')), 'test.sqlite'));
+    const providers = { canPlayHere: async (t: UnifiedTrack) => t.id !== 'yt:a', anotherCopy } as unknown as ProviderRegistry;
+    const rooms = new RoomManager(store, {} as StorageAdapter, providers, { pick: async () => [] } as unknown as RecoEngine);
+    const { code, token } = await rooms.createRoom({ displayName: 'V', openAccess: true });
+    const { room, session } = rooms.authenticateToken(code, token)!;
+    const socket = new FakeSocket();
+    rooms.attachSocket(room, session, socket as unknown as WebSocket);
+    return { rooms, socket };
+  };
+
+  it('puts another copy on for everyone', async () => {
+    const { rooms, socket } = await setup(async () => copy);
+    socket.say({ type: 'control', action: 'queueAdd', tracks: [song('a'), song('b')] });
+    await vi.waitFor(() => expect(socket.last!.track!.id).toBe('yt:copy'));
+    expect(socket.last!.isPlaying).toBe(true);
+    rooms.dispose();
+  });
+
+  it('skips it when there is no other copy', async () => {
+    const { rooms, socket } = await setup(async () => null);
+    socket.say({ type: 'control', action: 'queueAdd', tracks: [song('a'), song('b')] });
+    await vi.waitFor(() => expect(socket.last!.track!.id).toBe('yt:b'));
+    rooms.dispose();
   });
 });
