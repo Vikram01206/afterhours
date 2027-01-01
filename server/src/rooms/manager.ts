@@ -44,6 +44,9 @@ const RESUME_WITHIN_MS = 5 * 60_000;
 /** Leaving before this share of the song counts as not liking it. */
 const SKIP_BEFORE = 0.5;
 
+/** How long a host who drops out keeps the role. */
+const HOST_BACK_MS = 20_000;
+
 /** A room nobody visits is cleared after this. There are no accounts, so the code is all people have to come back with. */
 const KEEP_EMPTY_ROOMS_MS = 30 * 24 * 60 * 60_000;
 
@@ -217,7 +220,7 @@ export class RoomManager {
   private hostMemberId(room: LiveRoom): string | null {
     const now = Date.now();
     for (const s of room.members.values()) {
-      if (s.member.isHost && (s.member.connected || now - s.member.joinedAtMs < 30_000)) {
+      if (s.member.isHost && (s.member.connected || now - s.member.joinedAtMs < 30_000 || now - s.member.lastSeenMs < HOST_BACK_MS)) {
         return s.member.memberId;
       }
     }
@@ -732,15 +735,8 @@ export class RoomManager {
       room.lastActiveAtMs = Date.now();
       // Remove disconnected member's skip vote
       room.ballot.skipVoteIds = room.ballot.skipVoteIds.filter((id) => id !== session.member.memberId);
-      // Promote next connected member if host left
-      if (session.member.isHost) {
-        const nextHost = [...room.members.values()].find((s) => s.member.connected && s.member.memberId !== session.member.memberId);
-        if (nextHost) {
-          session.member.isHost = false;
-          nextHost.member.isHost = true;
-          this.recordActivity(room, 'host', nextHost.member.displayName, 'is now hosting');
-        }
-      }
+      // A host who only refreshed, or went through a tunnel, is back in a moment.
+      if (session.member.isHost) setTimeout(() => this.handOverHost(room, session), HOST_BACK_MS + 200).unref?.();
       this.broadcastMembers(room);
       this.broadcast(
         room,
@@ -966,6 +962,18 @@ export class RoomManager {
     }
     this.recordActivity(room, 'ballot_locked', by, `locked "${winner.track.title}" next`);
     return winner;
+  }
+
+  /** The host has really gone, so somebody who is still here takes over. */
+  private handOverHost(room: LiveRoom, left: MemberSession): void {
+    if (left.member.connected || !left.member.isHost || this.rooms.get(room.code) !== room) return;
+    const next = [...room.members.values()].find((s) => s.member.connected && s !== left);
+    if (!next) return;
+    left.member.isHost = false;
+    next.member.isHost = true;
+    this.recordActivity(room, 'host', next.member.displayName, 'is now hosting');
+    this.broadcastMembers(room);
+    this.persistRoom(room);
   }
 
   /**

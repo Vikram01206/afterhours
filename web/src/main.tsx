@@ -4,9 +4,11 @@ import './styles/tokens.css';
 import { App } from './App';
 import { pressInks } from './lib/ink';
 import { startTheme } from './lib/theme';
+import { startVersionWatch } from './lib/version';
 
 startTheme();
 pressInks();
+if (import.meta.env.PROD) startVersionWatch();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -17,6 +17,7 @@ import type { UnifiedTrack } from '@afterhours/shared';
 import { Button, IconButton, LosslessBadge, Toggle, TrackRow, trackQuality } from '../components/ui';
 import { useFlash, useLocked } from '../lib/hooks';
 import { splitTitle } from '../lib/titles';
+import { holdVersion } from '../lib/version';
 import { usePrefs } from '../lib/prefs';
 import { useRoomStore } from '../state/useRoomStore';
 
@@ -39,6 +40,7 @@ export function useUploads(): { uploading: string | null; upload: (files: FileLi
   const [uploading, setUploading] = useState<string | null>(null);
   const upload = async (files: FileList | File[] | null) => {
     const list = files ? [...files] : [];
+    const release = holdVersion();
     for (const [i, file] of list.entries()) {
       setUploading(list.length > 1 ? `Uploading ${i + 1} of ${list.length}` : 'Uploading');
       try {
@@ -53,6 +55,7 @@ export function useUploads(): { uploading: string | null; upload: (files: FileLi
         });
       }
     }
+    release();
     setUploading(null);
   };
   return { uploading, upload };

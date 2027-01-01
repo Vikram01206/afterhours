@@ -60,7 +60,11 @@ export function rankSearch(query: string, lists: readonly UnifiedTrack[][], pref
       if (title === norm(query)) score += 0.3;
       // "Munbe Vaa A.R. Rahman" names the song, so it goes ahead of everything else by him.
       const own = norm(baseTitle(track.title)).split(' ');
-      if (own.length > 1 && own.every((w) => words.includes(w))) score += 0.35;
+      const named = own.every((w) => words.includes(w));
+      if (own.length > 1 && named) score += 0.35;
+      // Song and singer both asked for by name. Covers like to put the real singer in their title.
+      const by = norm(primaryArtist(track.artist)).split(' ').filter(Boolean);
+      if (named && by.length > 0 && by.every((w) => words.includes(w) && !own.includes(w))) score += 0.5;
       if (isNotASong(track.title, track.durationSec)) score -= 0.5;
       return { track, score };
     }),

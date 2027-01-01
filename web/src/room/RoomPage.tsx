@@ -12,6 +12,7 @@ import {
   ScribbleLoop,
   SlidersHorizontal,
   VinylRecord,
+  Sparkle,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
@@ -26,6 +27,7 @@ import { useIsWide, useLocked } from '../lib/hooks';
 import { useRoomLight } from '../lib/light';
 import { langOf, splitTitle } from '../lib/titles';
 import { usePrefs } from '../lib/prefs';
+import { switchVersion, useNewVersion } from '../lib/version';
 import { useRoomStore } from '../state/useRoomStore';
 import { ChatPanel } from './ChatPanel';
 import { DrawPanel } from './DrawPanel';
@@ -244,6 +246,8 @@ function Notices() {
   const connection = useRoomStore((s) => s.connection);
   const unlockAudio = useRoomStore((s) => s.unlockAudio);
   const clearError = useRoomStore((s) => s.clearError);
+  const newVersion = useNewVersion();
+  const [later, setLater] = useState(false);
   const [lost, setLost] = useState(false);
   useEffect(() => {
     // A short drop heals by itself, so only mention longer ones.
@@ -255,11 +259,13 @@ function Notices() {
     return () => clearTimeout(t);
   }, [connection]);
 
-  const text = blocked
+  const trouble = blocked
     ? 'Your browser is holding the sound back.'
     : lost
       ? 'Lost the room. Getting you back in.'
       : (error ?? audioError);
+  const offer = !trouble && newVersion && !later;
+  const text = trouble ?? (offer ? 'A newer Afterhours is ready.' : null);
   return (
     <AnimatePresence>
       {text && (
@@ -271,12 +277,21 @@ function Notices() {
           className="relative z-20 shrink-0 overflow-hidden"
         >
           <div className="mx-4 mb-4 paper flex min-h-13 items-center gap-3 rounded-plate border-[1.5px] border-rule py-1.5 pr-1.5 pl-4 lg:mx-8">
-            <WarningCircle size={22} weight="fill" className="shrink-0" />
+            {offer ? <Sparkle size={22} weight="fill" className="shrink-0" /> : <WarningCircle size={22} weight="fill" className="shrink-0" />}
             <p className="flex-1 text-base font-medium">{text}</p>
             {blocked ? (
               <Button size="sm" onClick={unlockAudio}>
                 Turn sound on
               </Button>
+            ) : offer ? (
+              <>
+                <Button size="sm" onClick={switchVersion}>
+                  Switch now
+                </Button>
+                <IconButton label="Later" size={40} onClick={() => setLater(true)}>
+                  <X size={20} />
+                </IconButton>
+              </>
             ) : (
               !lost &&
               error && (

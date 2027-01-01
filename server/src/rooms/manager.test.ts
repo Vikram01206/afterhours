@@ -116,6 +116,48 @@ describe('changing songs', () => {
   });
 });
 
+describe('a host who drops out', () => {
+  const setup = async () => {
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    const store = new SqliteRoomStore(join(mkdtempSync(join(tmpdir(), 'afterhours-')), 'test.sqlite'));
+    const rooms = new RoomManager(store, {} as StorageAdapter, {} as unknown as ProviderRegistry, { pick: async () => [] } as unknown as RecoEngine);
+    const host = await rooms.createRoom({ displayName: 'V', openAccess: true });
+    const friend = await rooms.joinRoom(host.code, 'Meera');
+    const enter = (token: string) => {
+      const { room, session } = rooms.authenticateToken(host.code, token)!;
+      const socket = new FakeSocket();
+      rooms.attachSocket(room, session, socket as unknown as WebSocket);
+      return { socket, session };
+    };
+    const a = enter(host.token);
+    const b = enter(friend.token);
+    vi.advanceTimersByTime(60_000);
+    return { rooms, a, b, back: () => enter(host.token) };
+  };
+  afterEach(() => void vi.useRealTimers());
+
+  it('is still the host after a refresh', async () => {
+    const { rooms, a, b, back } = await setup();
+    a.socket.emit('close');
+    vi.advanceTimersByTime(3000);
+    expect(b.session.member.isHost).toBe(false);
+    const again = back();
+    vi.advanceTimersByTime(60_000);
+    expect(again.session.member.isHost).toBe(true);
+    expect(b.session.member.isHost).toBe(false);
+    rooms.dispose();
+  });
+
+  it('hands over when they do not come back', async () => {
+    const { rooms, a, b } = await setup();
+    a.socket.emit('close');
+    vi.advanceTimersByTime(21_000);
+    expect(b.session.member.isHost).toBe(true);
+    expect(a.session.member.isHost).toBe(false);
+    rooms.dispose();
+  });
+});
+
 describe('songs that only play on YouTube itself', () => {
   const copy = { ...song('copy'), title: 'Song a' };
   const setup = async (anotherCopy: () => Promise<UnifiedTrack | null>) => {
