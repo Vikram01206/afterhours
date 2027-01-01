@@ -200,8 +200,6 @@ function titleSize(title: string, compact: boolean): string {
 
 function NowTitle({ compact }: { compact: boolean }) {
   const track = useRoomStore((s) => s.playback.track);
-  const by = useRoomStore((s) => s.history.find((h) => h.track.id === s.playback.track?.id)?.playedBy ?? null);
-  const you = useRoomStore((s) => s.you?.displayName);
   const wantBest = usePrefs((s) => s.quality === 'best');
   if (!track) {
     return (
@@ -215,8 +213,6 @@ function NowTitle({ compact }: { compact: boolean }) {
   }
   const quality = trackQuality(track, wantBest);
   const { title, note } = splitTitle(track.title);
-  const who =
-    by === 'Autoplay' ? 'The room picked this' : by && by !== 'System' && by !== 'Vote' ? `${by === you ? 'You' : by} put this on` : by === 'Vote' ? 'You voted for this' : null;
   return (
     <AnimatePresence mode="wait" initial={false}>
       <motion.div
@@ -231,10 +227,11 @@ function NowTitle({ compact }: { compact: boolean }) {
         </h1>
         {note && <p className={`aside text-ink-2 ${compact ? 'text-lg' : 'text-2xl'}`}>{note}</p>}
         <p className={`mt-2 line-clamp-2 text-ink-2 ${compact ? 'text-base' : 'text-lg xl:text-xl'}`}>{track.artist}</p>
-        <p className={`mt-2 flex items-center gap-2 text-base text-ink-3 ${compact ? 'max-lg:justify-center' : ''}`}>
-          {quality.lossless ? <LosslessBadge text={quality.text} /> : <span>{quality.text}</span>}
-          {who && <span>{who}</span>}
-        </p>
+        {quality.lossless && (
+          <p className={`mt-2 flex ${compact ? 'max-lg:justify-center' : ''}`}>
+            <LosslessBadge text={quality.text} />
+          </p>
+        )}
       </motion.div>
     </AnimatePresence>
   );
