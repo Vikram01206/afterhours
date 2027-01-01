@@ -138,9 +138,23 @@ class YouTubeEmbedController {
   attachContainer(el: HTMLElement | null): void {
     if (this.container === el) return;
     this.container = el;
-    if (el && this.loadedVideoId && !this.player && !this.creating) {
-      void this.ensurePlayer(this.loadedVideoId, this.pendingSeekSec ?? 0);
+    if (!el || !this.loadedVideoId) return;
+    // Leaving a room and coming back makes a new box, and the old player went with the old
+    // one. Start again in the new box from the same place in the song.
+    if (this.player && !el.firstElementChild) {
+      const since = this.desiredPlay && this.lastKnownAtMs ? (performance.now() - this.lastKnownAtMs) / 1000 : 0;
+      this.pendingSeekSec = this.lastKnownTimeSec + since;
+      this.stopTimeTicker();
+      try {
+        this.player.destroy();
+      } catch {
+        // Its frame has already left the page
+      }
+      this.player = null;
+      this.ready = false;
+      this.creating = null;
     }
+    if (!this.player && !this.creating) void this.ensurePlayer(this.loadedVideoId, this.pendingSeekSec ?? 0);
   }
 
   private startTimeTicker(): void {

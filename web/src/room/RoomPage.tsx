@@ -130,17 +130,19 @@ function Door({ code, onLeave }: { code: string; onLeave: () => void }) {
 
   return (
     <div
-      className="relative flex min-h-dvh items-center justify-center p-6"
-      style={{ background: 'radial-gradient(80% 70% at 70% 8%, var(--glow), transparent 70%), var(--field)' }}
+      className="worn relative flex min-h-dvh items-center justify-center overflow-hidden bg-field p-7"
     >
-      <span className="inlay" />
+      <div aria-hidden="true" className="vinyl absolute -right-[22vmin] -bottom-[34vmin] h-[120vmin] w-[120vmin]">
+        <span className="absolute inset-[32%] rounded-full bg-accent ring-3 ring-sheet" />
+      </div>
+      <span className="sheet-edge" />
       <form
         onSubmit={submit}
-        className="paper w-full max-w-md rounded-md p-9 shadow-[0_40px_80px_-24px_rgb(0_0_0/0.6)] outline-1 -outline-offset-8 outline-line sm:p-12"
+        className="paper cast relative w-full max-w-md p-9 outline-[1.5px] -outline-offset-8 outline-black sm:p-12"
       >
         {info.missing ? (
           <>
-            <h1 className="display text-5xl">That room is gone</h1>
+            <h1 className="display text-[2.6rem]">That room is gone</h1>
             <p className="mt-4 text-lg text-ink-2">
               No room has the code {formatRoomCode(code)}. Check the link, or start a new one.
             </p>
@@ -150,7 +152,7 @@ function Door({ code, onLeave }: { code: string; onLeave: () => void }) {
           </>
         ) : (
           <>
-            <h1 className="display text-5xl">{info.name ? `${info.name} is open` : 'You are invited'}</h1>
+            <h1 className="display text-[2.6rem]">{info.name ? `${info.name} is open` : 'You are invited'}</h1>
             <p className="mt-4 text-lg text-ink-2">Say who you are and you'll drop in right where the song is.</p>
             <div className="mt-7 space-y-4">
               <TextField label="Your name" autoFocus maxLength={32} value={name} onChange={(e) => setName(e.target.value)} placeholder="Listener" />
@@ -179,14 +181,14 @@ function Door({ code, onLeave }: { code: string; onLeave: () => void }) {
 /** Long titles get smaller type instead of being cut off. */
 function titleSize(title: string, compact: boolean): string {
   const n = title.length;
-  if (compact) return n < 14 ? '3.25rem' : n < 26 ? '2.5rem' : n < 44 ? '2rem' : '1.625rem';
+  if (compact) return n < 14 ? '2.6rem' : n < 26 ? '2.05rem' : n < 44 ? '1.7rem' : '1.4rem';
   return n < 11
-    ? 'clamp(4rem, 8vw, 8.5rem)'
+    ? 'clamp(3.25rem, 6.6vw, 7rem)'
     : n < 22
-      ? 'clamp(3.25rem, 6vw, 6.5rem)'
+      ? 'clamp(2.6rem, 4.9vw, 5.25rem)'
       : n < 40
-        ? 'clamp(2.5rem, 4.2vw, 4.75rem)'
-        : 'clamp(2rem, 3vw, 3.25rem)';
+        ? 'clamp(2.1rem, 3.5vw, 3.9rem)'
+        : 'clamp(1.75rem, 2.6vw, 2.75rem)';
 }
 
 function NowTitle({ compact }: { compact: boolean }) {
@@ -200,7 +202,7 @@ function NowTitle({ compact }: { compact: boolean }) {
         <h1 className="display" style={{ fontSize: titleSize('Quiet in here', compact) }}>
           Quiet in here
         </h1>
-        <p className="font-serif mt-3 text-xl text-ink-2 italic">Find a song and it starts for everyone.</p>
+        <p className="mt-3 text-xl text-ink-2">Find a song and it starts for everyone.</p>
       </div>
     );
   }
@@ -220,7 +222,7 @@ function NowTitle({ compact }: { compact: boolean }) {
         <h1 lang={langOf(title)} className="display line-clamp-3 pb-[0.1em]" style={{ fontSize: titleSize(title, compact) }}>
           {title}
         </h1>
-        {note && <p className={`font-serif text-ink-2 italic ${compact ? 'text-lg' : 'text-2xl'}`}>{note}</p>}
+        {note && <p className={`aside text-ink-2 ${compact ? 'text-lg' : 'text-2xl'}`}>{note}</p>}
         <p className={`mt-2 line-clamp-2 text-ink-2 ${compact ? 'text-base' : 'text-lg xl:text-xl'}`}>{track.artist}</p>
         <p className={`mt-2 flex items-center gap-2 text-base text-ink-3 ${compact ? 'max-lg:justify-center' : ''}`}>
           {quality.lossless ? <LosslessBadge text={quality.text} /> : <span>{quality.text}</span>}
@@ -264,7 +266,7 @@ function Notices() {
           exit={{ height: 0, opacity: 0 }}
           className="overflow-hidden"
         >
-          <div className="mx-4 mb-2 paper flex min-h-13 items-center gap-3 rounded-plate py-1.5 pr-1.5 pl-4 lg:mx-8">
+          <div className="mx-4 mb-2 paper flex min-h-13 items-center gap-3 rounded-plate border-[1.5px] border-black py-1.5 pr-1.5 pl-4 lg:mx-8">
             <WarningCircle size={22} weight="fill" className="shrink-0" />
             <p className="flex-1 text-base font-medium">{text}</p>
             {blocked ? (
@@ -305,8 +307,8 @@ function Toasts({ wide }: { wide: boolean }) {
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
             onClick={() => dismiss(t.id)}
-            className={`paper pointer-events-auto max-w-sm rounded-plate px-5 py-3 text-left shadow-[0_16px_36px_-12px_rgb(0_0_0/0.55)] ${
-              t.tone === 'error' ? 'border-l-4 border-danger' : ''
+            className={`paper pointer-events-auto max-w-sm rounded-plate border-[1.5px] border-black px-5 py-3 text-left ${
+              t.tone === 'error' ? '!border-l-8 !border-l-accent' : ''
             }`}
           >
             <span className="font-serif block truncate text-base">{t.title}</span>
@@ -324,7 +326,6 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
   const locked = useLocked();
   const track = useRoomStore((s) => s.playback.track);
   const playing = useRoomStore((s) => s.playback.isPlaying && !s.locallyPaused);
-  const youtubeMode = useRoomStore((s) => s.youtubeMode);
   const hasLyrics = useRoomStore((s) => Boolean(s.lyrics?.ttml));
   const upcoming = useRoomStore((s) => Math.max(0, s.queue.items.length - Math.max(0, s.queue.index + 1)));
   const unread = useRoomStore((s) => s.unreadChatCount);
@@ -347,15 +348,15 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
   const [showSettings, setShowSettings] = useState(false);
   const [dropping, setDropping] = useState(false);
   const embed = useRef<HTMLDivElement | null>(null);
-  const embedding = track?.source === 'youtube' && youtubeMode === 'embed';
   const lyricsOpen = wide && wantLyrics && hasLyrics;
   const activeSide: Side = wide ? side : view === 'chat' || view === 'draw' ? view : 'queue';
 
   useRoomLight(track?.artworkUrl);
 
   useEffect(() => {
-    youtubeEmbed.attachContainer(embedding ? embed.current : null);
-  }, [embedding, track?.id]);
+    youtubeEmbed.attachContainer(embed.current);
+    return () => youtubeEmbed.attachContainer(null);
+  }, []);
 
   const chatOpen = wide ? side === 'chat' : view === 'chat';
   useEffect(() => {
@@ -430,18 +431,13 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
         if (e.dataTransfer.files.length) void upload(e.dataTransfer.files);
       }}
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(70% 80% at 26% 26%, var(--glow), transparent 72%), linear-gradient(165deg, oklch(1 0 0 / 0.045), transparent 34%), linear-gradient(180deg, transparent 55%, var(--deep))',
-        }}
-      />
-
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col lg:px-3 lg:py-3">
-        {wide && <span className="inlay" />}
-        <header className="flex items-center gap-2 px-3 py-3 lg:px-9 lg:pt-7 lg:pb-3">
+      {/* YouTube songs are played by YouTube's own player in each listener's browser. It sits
+          here, behind the room, and the cover is what people see. One box for both layouts,
+          so turning a tablet never interrupts the song. */}
+      <div ref={embed} aria-hidden="true" inert className="pointer-events-none absolute top-0 left-0 h-[200px] w-[200px] overflow-hidden" />
+      <div className="worn relative flex min-h-0 min-w-0 flex-1 flex-col bg-field lg:px-3 lg:py-3">
+        <span className="sheet-edge max-lg:border-b-0" />
+        <header className="relative flex items-center gap-2 px-4 pt-4 pb-3 lg:px-9 lg:pt-8 lg:pb-3">
           <IconButton
             label="Leave the room"
             onClick={() => {
@@ -452,11 +448,11 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
             <ArrowLeft size={24} />
           </IconButton>
           <div className="min-w-0 flex-1">
-            <p lang={langOf(roomName)} className="font-serif truncate text-xl leading-tight lg:text-2xl">
+            <p lang={langOf(roomName)} className="font-serif truncate text-lg leading-tight lg:text-2xl">
               {roomName}
             </p>
             {mood && (
-              <p lang={langOf(mood)} className="font-serif truncate text-sm text-ink-3 italic">
+              <p lang={langOf(mood)} className="aside truncate text-sm text-ink-3">
                 {mood}
               </p>
             )}
@@ -479,7 +475,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
 
         {wide ? (
           <>
-            <div className="flex min-h-0 flex-1 items-center gap-[4vw] px-10 xl:px-14">
+            <div className="relative flex min-h-0 flex-1 items-center gap-[4vw] px-10 xl:px-14">
               <motion.div
                 layout
                 transition={{ type: 'spring', stiffness: 120, damping: 22 }}
@@ -489,11 +485,11 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
                   layout
                   transition={{ type: 'spring', stiffness: 120, damping: 22 }}
                   className="shrink-0"
-                  style={{ width: lyricsOpen ? 'min(100%, 50vh)' : embedding ? '48%' : 'min(52%, 72vh)' }}
+                  style={{ width: lyricsOpen ? 'min(100%, 50vh)' : 'min(52%, 72vh)' }}
                 >
                   {/* The sleeve leaves room on its right for the disc to slide out */}
-                  <div className={embedding ? '' : 'w-[73%]'}>
-                    <Sleeve3D track={track} playing={playing} embedRef={embed} showEmbed={Boolean(embedding)} />
+                  <div className="w-[73%]">
+                    <Sleeve3D track={track} playing={playing} />
                   </div>
                 </motion.div>
                 <motion.div layout="position" className="min-w-0 flex-1">
@@ -514,17 +510,20 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
                 </motion.div>
               )}
             </div>
-            <footer className="px-10 pt-2 pb-7 xl:px-14">
+            <footer className="relative px-10 pt-2 pb-8 xl:px-14">
               <Scrubber />
-              <div className="mt-2 grid grid-cols-[1fr_auto_1fr] items-center gap-4">
+              {/* Narrow windows get two lines, so no button is ever cut off. */}
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 xl:grid xl:grid-cols-[1fr_auto_1fr]">
                 <div className="flex items-center gap-1">
                   <Volume />
                   <AmbientButton />
                   <LyricsButton showing={wantLyrics} onToggle={() => setWantLyrics((v) => !v)} />
                 </div>
-                <SkipButtons>
-                  <PlayButton />
-                </SkipButtons>
+                <div className="flex justify-center max-xl:order-first max-xl:w-full">
+                  <SkipButtons>
+                    <PlayButton />
+                  </SkipButtons>
+                </div>
                 <div className="flex justify-end">
                   <Reactions />
                 </div>
@@ -539,8 +538,8 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
               }`}
             >
               <div className="flex min-h-0 flex-1 items-center justify-center">
-                <div style={{ width: embedding ? '100%' : 'min(66vw, 34dvh)', marginRight: playing && !embedding ? '14%' : 0 }} className="transition-[margin] duration-700">
-                  <Sleeve3D track={track} playing={playing} embedRef={embed} showEmbed={Boolean(embedding)} />
+                <div style={{ width: 'min(66vw, 34dvh)', marginRight: playing ? '14%' : 0 }} className="transition-[margin] duration-700">
+                  <Sleeve3D track={track} playing={playing} />
                 </div>
               </div>
               <div className="pt-4">
@@ -567,7 +566,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
               </div>
             )}
             {(view === 'queue' || view === 'chat' || view === 'draw') && (
-              <div className="paper absolute inset-0 pt-3">
+              <div className="paper absolute inset-0 z-10 pt-3">
                 <SidePanel side={activeSide} />
               </div>
             )}
@@ -575,7 +574,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
         )}
 
         {!wide && view !== 'now' && track && (
-          <div className="relative flex items-center gap-1 bg-deep px-3 pt-2">
+          <div className="paper relative z-10 flex items-center gap-1 border-t-[1.5px] border-black px-3 pt-2">
             <button type="button" onClick={() => setView('now')} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left" aria-label="Open the player">
               <Cover url={track.artworkUrl} size={44} />
               <span className="min-w-0">
@@ -590,7 +589,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
         )}
 
         {!wide && (
-          <nav aria-label="Room" className="relative grid grid-cols-5 bg-deep px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          <nav aria-label="Room" className="paper relative z-10 grid grid-cols-5 px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
             <NavItem Icon={VinylRecord} label="Now" on={view === 'now'} onClick={() => setView('now')} />
             <NavItem Icon={MicrophoneStage} label="Lyrics" on={view === 'lyrics'} onClick={() => setView('lyrics')} />
             <NavItem Icon={Playlist} label="Queue" on={view === 'queue'} count={upcoming} onClick={() => setView('queue')} />
@@ -601,8 +600,8 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
       </div>
 
       {wide && (
-        <aside className="paper relative flex w-[400px] shrink-0 flex-col border-l-4 border-double border-line xl:w-[440px]">
-          <div role="tablist" aria-label="Room panel" className="mx-5 mt-5 mb-4 flex gap-6 border-b-4 border-double border-line">
+        <aside className="paper relative flex w-[380px] shrink-0 flex-col xl:w-[430px]">
+          <div role="tablist" aria-label="Room panel" className="mx-5 mt-5 mb-4 flex gap-6 border-b-[1.5px] border-black">
             {(
               [
                 { id: 'queue', label: 'Queue', count: upcoming },
@@ -618,12 +617,12 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
                 aria-selected={side === t.id}
                 aria-controls="room-panel"
                 onClick={() => setSide(t.id)}
-                className={`font-serif relative flex h-12 items-center gap-2 text-[1.375rem] transition ${
-                  side === t.id ? 'text-ink after:absolute after:inset-x-0 after:-bottom-1 after:h-1 after:bg-accent' : 'text-ink-3 hover:text-ink'
+                className={`font-serif relative flex h-12 items-center gap-2 text-xl transition ${
+                  side === t.id ? 'text-ink after:absolute after:inset-x-0 after:-bottom-[3px] after:h-[5px] after:bg-accent' : 'text-ink-3 hover:text-ink'
                 }`}
               >
                 {t.label}
-                {t.count ? <span className="text-base text-ink-3 italic">{t.count}</span> : null}
+                {t.count ? <span className="nums font-sans text-sm text-ink-3">{t.count}</span> : null}
                 {t.dot && <span className="h-2.5 w-2.5 rounded-full bg-accent" title="Someone is drawing" />}
               </button>
             ))}
@@ -637,9 +636,9 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
       {arriving && <NeedleDrop onDone={() => setArriving(false)} />}
       <Toasts wide={wide} />
       {dropping && (
-        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-deep/95 p-8 text-center">
-          <span className="inlay" />
-          <p className="display text-[clamp(3rem,8vw,7.5rem)] text-accent">Drop it, and we all hear it</p>
+        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center print-red p-8 text-center">
+          <span className="sheet-edge" />
+          <p className="display text-[clamp(2.75rem,7vw,6.5rem)]">Drop it, and we all hear it</p>
         </div>
       )}
       <PrefsSheet open={showPrefs} onClose={() => setShowPrefs(false)} />
@@ -676,7 +675,7 @@ function NavItem({
       type="button"
       aria-current={on ? 'page' : undefined}
       onClick={onClick}
-      className={`relative flex h-14 flex-col items-center justify-center gap-0.5 text-sm font-medium transition ${on ? 'text-accent' : 'text-ink-3'}`}
+      className={`relative flex h-14 flex-col items-center justify-center gap-0.5 text-sm font-medium transition ${on ? 'text-ink after:absolute after:inset-x-3 after:top-0 after:h-1 after:bg-accent' : 'text-ink-3'}`}
     >
       <span className="relative">
         <Icon size={26} weight={on ? 'fill' : 'regular'} />

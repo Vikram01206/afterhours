@@ -11,14 +11,17 @@ Friends, couples and small private groups listening together from different plac
 Open a room, share a six-digit code, and hear the same song at the same second. Around the music: a shared queue, votes, chat, drawing, and lyrics that sweep word by word.
 
 ## Look
-Old money. Two materials:
-- **Lacquer** carries the music. A cover picks the nearest of seven heritage colours (`web/src/lib/light.ts`), so no cover can make a room look cheap.
-- **Ivory stationery** (`.paper`) carries anything you read or fill in: queue, chat, settings.
+One screen-printed poster, everywhere: four flat inks (sage, cream, black, red) with hard edges, on a cream sheet whose margin always shows. The inks live in `web/src/lib/ink.ts` and `web/src/styles/tokens.css`.
+- **The ground** is sage until a song is on. Then the cover picks the nearest of seven muted inks (`web/src/lib/light.ts`), so no cover can make a room look cheap. Black type reads on all of them.
+- **The sheet** (`.paper`) carries anything you read or fill in: queue, chat, settings.
+- **Red** is for the one thing to press, the needle head and the record label. Small red words use the darker `--mark`, because the flat red is too faint to read.
+- The home page prints each section in one ink: sage, red, cream, black.
 
-Brass joins them. Type is Libre Caslon for titles, Libre Franklin for controls, and Tiro Tamil (with its sister faces) for Indian scripts. Corners are square or nearly so. No neon, no glass, no gradients as decoration.
+Young Serif for titles and song names, Libre Franklin for controls, Libre Caslon italic for quiet asides, Noto Serif bold for Tamil and the other Indian scripts. Shadows are solid black and fall down and to the left. No gradients, blur, glow or glass.
 
 ## Motion
-- Home: one record becomes three out of time, then they fall into step.
+- Home opens on a turntable, close up (`web/src/three/print.ts`). One record becomes three out of time, then they fall into step, and the camera drops through the red label into the next section.
+- Records spin. Nothing leans or moves with the mouse.
 - Walking into a room: the needle drops on the song that is playing, and the sound comes up as it lands. Not on a refresh. A tap skips it.
 - All of it stands still for people who ask their device for less motion.
 

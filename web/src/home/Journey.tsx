@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { gsap, ScrollTrigger, finePointer, reducedMotion } from '../lib/smooth';
+import { gsap, ScrollTrigger, reducedMotion } from '../lib/smooth';
 import type { RecordScene } from './recordScene';
 
 const FRIENDS = ['You', 'Your best friend', 'The one on bad wifi'];
@@ -13,7 +13,7 @@ function introSeen(): boolean {
   }
 }
 
-/** The opening of the home page: one record, then the story of getting in sync. */
+/** The opening of the home page, as a screen-printed poster: one record, then the story of getting in sync. */
 export function Journey({ children }: { children: ReactNode }) {
   const root = useRef<HTMLElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -59,7 +59,7 @@ export function Journey({ children }: { children: ReactNode }) {
     void Promise.all([
       import('./recordScene'),
       // The label is painted once, so its typefaces have to be there first.
-      import('../three/parts').then((m) => m.labelFonts()),
+      import('../three/print').then((m) => m.labelFonts()),
     ]).then(([{ createRecordScene }]) => {
       if (cancelled) return;
       try {
@@ -67,6 +67,14 @@ export function Journey({ children }: { children: ReactNode }) {
       } catch {
         setNoGl(true);
         return;
+      }
+      const text = section.querySelector<HTMLElement>('.beat-hero > *');
+      if (text) {
+        const measure = () => scene?.setTextEnd(text.offsetTop + text.offsetHeight);
+        const watch = new ResizeObserver(measure);
+        watch.observe(text);
+        measure();
+        cleanups.push(() => watch.disconnect());
       }
       if (still) return;
       const trigger = ScrollTrigger.getAll().find((t) => t.trigger === section);
@@ -82,34 +90,20 @@ export function Journey({ children }: { children: ReactNode }) {
           if (line.textContent !== text) line.textContent = text;
         });
       };
-      scene.setRunning(true);
 
-      // The street lamp flickers on. Once per visit, so coming back is instant.
-      const lamp = { power: 0 };
-      const show = () => scene?.setPower(lamp.power);
-      const intro = gsap.timeline({ onUpdate: show });
-      if (introSeen()) intro.to(lamp, { power: 1, duration: 0.5 });
-      else {
-        intro
-          .to(lamp, { power: 0.5, duration: 0.06, delay: 0.25 })
-          .to(lamp, { power: 0.08, duration: 0.09 })
-          .to(lamp, { power: 0.75, duration: 0.05, delay: 0.16 })
-          .to(lamp, { power: 0.2, duration: 0.12 })
-          .to(lamp, { power: 1, duration: 1.1, ease: 'power2.out' });
-        try {
-          sessionStorage.setItem(INTRO_KEY, '1');
-        } catch {
-          // Private mode: the lamp simply flickers again next time
-        }
+      // The poster is pulled one ink at a time. Once per visit, so coming back is instant.
+      const sheet = { inks: introSeen() ? 3 : 0 };
+      const print = () => scene?.setPrinted(sheet.inks);
+      print();
+      const intro = gsap.to(sheet, { inks: 3, duration: 1.5, ease: 'power1.inOut', onUpdate: print });
+      scene.setRunning(true);
+      try {
+        sessionStorage.setItem(INTRO_KEY, '1');
+      } catch {
+        // Private mode: the poster simply prints again next time
       }
       cleanups.push(() => intro.kill());
 
-      if (finePointer()) {
-        const onMove = (e: PointerEvent) =>
-          scene?.setPointer((e.clientX / window.innerWidth) * 2 - 1, (e.clientY / window.innerHeight) * 2 - 1);
-        window.addEventListener('pointermove', onMove, { passive: true });
-        cleanups.push(() => window.removeEventListener('pointermove', onMove));
-      }
       const onHide = () => scene?.setRunning(!document.hidden && (trigger?.progress ?? 0) < 1);
       document.addEventListener('visibilitychange', onHide);
       cleanups.push(() => document.removeEventListener('visibilitychange', onHide));
@@ -125,34 +119,28 @@ export function Journey({ children }: { children: ReactNode }) {
 
   return (
     <section ref={root} className={still ? 'relative' : 'relative h-[460vh]'}>
-      <div className={still ? 'relative h-[100svh] overflow-hidden' : 'sticky top-0 h-[100svh] overflow-hidden'}>
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(60% 80% at 80% 12%, oklch(0.5 0.06 84 / 0.34), transparent 65%), radial-gradient(90% 90% at 12% 90%, var(--glow), transparent 70%), linear-gradient(180deg, var(--field), var(--deep))',
-          }}
-        />
-        <span className="inlay z-10" />
+      <div className={still ? 'relative worn h-[100svh] overflow-hidden bg-field' : 'sticky top-0 worn h-[100svh] overflow-hidden bg-field'}>
         {noGl ? (
-          <div className="vinyl spin absolute top-1/2 right-[8%] h-[min(60vh,46vw)] w-[min(60vh,46vw)] -translate-y-1/2" />
+          <div className="vinyl absolute top-1/2 right-[8%] h-[min(60vh,46vw)] w-[min(60vh,46vw)] -translate-y-1/2">
+            <span className="absolute inset-[32%] rounded-full bg-accent" />
+          </div>
         ) : (
           <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 h-full w-full" />
         )}
 
-        <div className="beat-hero absolute inset-0 flex items-start px-9 pt-28 sm:px-12 md:items-center md:pt-16 lg:px-16">
+        <div className="beat-hero absolute inset-0 flex items-start px-9 pt-26 sm:px-12 md:landscape:items-center md:landscape:pt-16 lg:px-16">
           {children}
         </div>
 
         {!still && (
           <>
             <div className="beat-apart invisible absolute inset-x-0 bottom-[7vh] px-5 text-center opacity-0 md:bottom-[9vh]">
-              <h2 className="display mx-auto max-w-[20ch] text-[clamp(2.5rem,6vw,5.5rem)]">
+              <h2 className="display mx-auto max-w-[22ch] text-[clamp(2.25rem,4.7vw,5rem)]">
                 “Three, two, one, play” never works.
               </h2>
             </div>
             <div className="beat-together invisible absolute inset-x-0 bottom-[7vh] px-5 text-center opacity-0 md:bottom-[9vh]">
-              <h2 className="display mx-auto max-w-[18ch] text-[clamp(2.5rem,6vw,5.5rem)]">
+              <h2 className="display mx-auto max-w-[20ch] text-[clamp(2.25rem,4.7vw,5rem)]">
                 Here, everyone keeps the same time.
               </h2>
             </div>
@@ -166,12 +154,13 @@ export function Journey({ children }: { children: ReactNode }) {
                 aria-hidden="true"
               >
                 <span className="font-serif block w-max max-w-[40vw] text-lg md:text-xl">{name}</span>
-                <span className="nums block w-max text-sm text-accent md:text-base" />
+                <span className="nums block w-max text-sm text-ink-2 md:text-base" />
               </div>
             ))}
-            <div className="curtain pointer-events-none absolute inset-0 bg-deep opacity-0" />
           </>
         )}
+        {/* The camera falls through the red label, and the next section is that red. */}
+        <div className="curtain pointer-events-none absolute inset-0 bg-accent opacity-0" />
       </div>
     </section>
   );

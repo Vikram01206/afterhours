@@ -12,9 +12,9 @@ type ButtonKind = 'primary' | 'quiet' | 'outline' | 'danger';
 
 const KINDS: Record<ButtonKind, string> = {
   primary: 'bg-accent text-on-accent hover:brightness-110',
-  quiet: 'bg-raised text-ink hover:bg-line',
-  outline: 'text-ink ring-1 ring-inset ring-line hover:bg-raised',
-  danger: 'text-danger ring-1 ring-inset ring-danger/50 hover:bg-danger/15',
+  quiet: 'bg-raised text-ink hover:brightness-105',
+  outline: 'text-ink ring-[1.5px] ring-inset ring-ink hover:bg-ink hover:text-field',
+  danger: 'text-danger ring-[1.5px] ring-inset ring-danger hover:bg-danger hover:text-field',
 };
 
 export function Button({
@@ -61,7 +61,7 @@ export function IconButton({
       style={{ width: size, height: size }}
       className={cx(
         'inline-flex shrink-0 items-center justify-center rounded-full transition duration-200 active:scale-90 disabled:opacity-35',
-        active ? 'bg-accent text-on-accent' : 'text-ink-2 hover:bg-raised hover:text-ink',
+        active ? 'bg-ink text-field' : 'text-ink-2 hover:bg-raised hover:text-ink',
         className,
       )}
     >
@@ -82,7 +82,7 @@ export function TextField({
       <input
         type="text"
         {...rest}
-        className="font-serif h-11 w-full border-b border-ink-3 bg-transparent text-lg text-ink transition placeholder:text-ink-3/80 placeholder:italic focus:border-accent focus:shadow-[0_1px_0_var(--accent)]"
+        className="h-11 w-full border-b-[1.5px] border-ink bg-transparent text-lg text-ink transition placeholder:text-ink-3/85 focus:border-mark focus:shadow-[0_1.5px_0_var(--mark)]"
       />
       {hint && <span className="mt-1.5 block text-sm text-ink-3">{hint}</span>}
     </label>
@@ -117,8 +117,8 @@ export function Toggle({
           onChange={(e) => onChange(e.target.checked)}
           className="peer absolute inset-0 z-10 cursor-pointer opacity-0"
         />
-        <span className="h-7 w-12 rounded-full bg-line transition peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent" />
-        <span className="absolute top-1 left-1 h-5 w-5 rounded-full bg-ink transition duration-300 peer-checked:translate-x-5 peer-checked:bg-on-accent" />
+        <span className="h-7 w-12 rounded-full ring-[1.5px] ring-ink transition ring-inset peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ink" />
+        <span className="absolute top-1 left-1 h-5 w-5 rounded-full bg-ink transition duration-300 peer-checked:translate-x-5" />
       </span>
     </label>
   );
@@ -138,7 +138,7 @@ export function Choice<T extends string | number>({
 }) {
   const id = useId();
   return (
-    <div role="radiogroup" aria-label={label} className="flex rounded-plate p-1 ring-1 ring-line ring-inset">
+    <div role="radiogroup" aria-label={label} className="flex rounded-plate p-1 ring-[1.5px] ring-ink ring-inset">
       {options.map((o) => (
         <button
           key={o.value}
@@ -148,14 +148,14 @@ export function Choice<T extends string | number>({
           onClick={() => onChange(o.value)}
           className={cx(
             'relative h-9 flex-1 rounded-[2px] px-2.5 text-sm font-semibold whitespace-nowrap transition-colors',
-            o.value === value ? 'text-on-accent' : 'text-ink-2 hover:text-ink',
+            o.value === value ? 'text-field' : 'text-ink-2 hover:text-ink',
           )}
         >
           {o.value === value && (
             <motion.span
               layoutId={id}
               transition={{ type: 'spring', stiffness: 420, damping: 36 }}
-              className="absolute inset-0 rounded-[2px] bg-accent"
+              className="absolute inset-0 rounded-[1px] bg-ink"
             />
           )}
           <span className="relative">{o.label}</span>
@@ -227,7 +227,7 @@ export function Sheet({
     <AnimatePresence>
       {open && (
         <motion.div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-6"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 sm:items-center sm:p-6"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -246,13 +246,13 @@ export function Sheet({
             exit={{ y: 40, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 380, damping: 36 }}
             className={cx(
-              'paper scroll-area max-h-[92dvh] w-full rounded-t-md p-7 pb-[max(1.75rem,env(safe-area-inset-bottom))] outline-1 -outline-offset-8 outline-line sm:rounded-md sm:p-10',
+              'paper scroll-area max-h-[92dvh] w-full p-7 pb-[max(1.75rem,env(safe-area-inset-bottom))] outline-[1.5px] -outline-offset-8 outline-ink sm:p-10',
               wide ? 'sm:max-w-2xl' : 'sm:max-w-md',
             )}
           >
             <div className="mb-6 flex items-start justify-between gap-4">
               <div>
-                <h2 id={titleId} className="display text-4xl">
+                <h2 id={titleId} className="display text-[2rem] sm:text-4xl">
                   {title}
                 </h2>
                 {note && <p className="mt-2 text-base text-ink-2">{note}</p>}
@@ -269,41 +269,69 @@ export function Sheet({
   );
 }
 
+/** Flat ink pairs for people, so a row of faces looks printed too. */
+const FACES = [
+  ['var(--red)', 'var(--black)'],
+  ['var(--black)', 'var(--sheet)'],
+  ['#e5ab3b', 'var(--black)'],
+  ['#3f6f73', 'var(--sheet)'],
+  ['#eaa08c', 'var(--black)'],
+  ['var(--sheet)', 'var(--black)'],
+] as const;
+
 export function Avatar({ name, color, size = 36 }: { name: string; color: string; size?: number }) {
+  // The server gives everyone a colour. Here it only decides which pair they get.
+  const pick = [...color].reduce((n, ch) => n * 31 + ch.charCodeAt(0), 7) >>> 0;
+  const [ground, ink] = FACES[pick % FACES.length]!;
   return (
     <span
       aria-hidden="true"
-      className="inline-flex shrink-0 items-center justify-center font-serif rounded-full text-[#f6eedd] shadow-[inset_0_0_0_1.5px_rgb(207_176_122/0.75)]"
-      style={{ width: size, height: size, backgroundColor: color, fontSize: size * 0.46 }}
+      className="inline-flex shrink-0 items-center justify-center rounded-full font-serif leading-none ring-[1.5px] ring-black"
+      style={{ width: size, height: size, backgroundColor: ground, color: ink, fontSize: size * 0.48 }}
     >
       {(name.trim()[0] ?? '?').toUpperCase()}
     </span>
   );
 }
 
-export function Cover({ url, size, className }: { url: string | null | undefined; size?: number; className?: string }) {
-  const wanted = resolveArtworkUrl(url, size ? 226 : 900);
+/**
+ * A cover picture, or nothing at all: never the browser's broken-picture mark. Whatever
+ * is behind it shows until it has loaded.
+ */
+export function CoverImage({ url, px, lazy }: { url: string | null | undefined; px: number; lazy?: boolean }) {
+  const wanted = resolveArtworkUrl(url, px);
   const plain = resolveArtworkUrl(url);
-  // Try the big copy, then the ordinary one. Remembered per address, so one bad cover
+  // Try the size we want, then the ordinary one. Remembered per address, so one bad cover
   // never hides the next song's.
   const [failed, setFailed] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState<string | null>(null);
   const src = [wanted, plain, url?.startsWith('http') ? url : null].find((u) => u && !failed.includes(u)) ?? null;
+  if (!src) return null;
+  return (
+    <img
+      key={src}
+      src={src}
+      alt=""
+      draggable={false}
+      loading={lazy ? 'lazy' : 'eager'}
+      // Google counts cover requests per website and turns busy ones away. Not saying which
+      // website is asking avoids that.
+      referrerPolicy="no-referrer"
+      onLoad={() => setLoaded(src)}
+      onError={() => setFailed((f) => [...f, src])}
+      className={cx('absolute inset-0 h-full w-full object-cover', loaded !== src && 'opacity-0')}
+    />
+  );
+}
+
+export function Cover({ url, size, className }: { url: string | null | undefined; size?: number; className?: string }) {
   return (
     <span
       className={cx('relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[2px] bg-raised text-ink-3', className)}
       style={size ? { width: size, height: size } : undefined}
     >
       <MusicNote size={size ? size * 0.42 : 40} />
-      {src && (
-        <img
-          key={src}
-          src={src}
-          alt=""
-          loading={size ? 'lazy' : 'eager'}
-          onError={() => setFailed((f) => [...f, src])}
-          className="absolute inset-0 h-full w-full object-cover"
-        />
-      )}
+      <CoverImage url={url} px={size ? 226 : 900} lazy={Boolean(size)} />
     </span>
   );
 }
@@ -344,7 +372,7 @@ export function TrackRow({
   const { title, note } = splitTitle(track.title);
   const body = (
     <>
-      {number !== undefined && <span className="font-serif nums w-5 text-right text-base text-ink-3 italic">{number}</span>}
+      {number !== undefined && <span className="font-serif nums w-5 text-right text-base text-ink-3">{number}</span>}
       <Cover url={track.artworkUrl} size={48} />
       <span className="min-w-0 flex-1 text-left">
         <span className="font-serif block truncate text-[1.0625rem] leading-snug text-ink" lang={langOf(title)}>
@@ -355,7 +383,7 @@ export function TrackRow({
           <span className="truncate">
             {detail ?? (
               <>
-                {note && <span className="font-serif italic">{note}, </span>}
+                {note && <span className="aside">{note}, </span>}
                 {track.artist}
                 {track.durationSec ? <span className="nums">, {formatTime(track.durationSec)}</span> : null}
               </>
@@ -366,7 +394,7 @@ export function TrackRow({
     </>
   );
   return (
-    <div className="group flex items-center gap-0.5 border-b border-line/45 pr-1 transition-colors hover:bg-raised/70">
+    <div className="group flex items-center gap-0.5 border-b border-line/50 pr-1 transition-colors hover:bg-raised/80">
       {onPress ? (
         <button
           type="button"
@@ -386,6 +414,6 @@ export function TrackRow({
 
 export function LosslessBadge({ text }: { text: string }) {
   return (
-    <span className="nums shrink-0 rounded-[2px] px-1.5 text-xs leading-5 font-semibold text-accent ring-1 ring-accent ring-inset">{text}</span>
+    <span className="nums shrink-0 rounded-[2px] px-1.5 text-xs leading-5 font-semibold text-mark ring-[1.5px] ring-mark ring-inset">{text}</span>
   );
 }

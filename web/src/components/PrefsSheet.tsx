@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp } from '@phosphor-icons/react';
-import { LACQUERS } from '../lib/light';
+import { GROUNDS, groundColour } from '../lib/light';
 import { SOURCE_INFO, usePrefs } from '../lib/prefs';
 import { Choice, IconButton, Sheet, Toggle } from './ui';
 
@@ -9,7 +9,7 @@ export function PrefsSheet({ open, onClose }: { open: boolean; onClose: () => vo
   return (
     <Sheet open={open} onClose={onClose} title="Just for you" note="These change what you hear and see, not the room.">
       <section>
-        <h3 className="font-serif mb-2 text-lg font-bold">Sound quality</h3>
+        <h3 className="font-serif mb-2 text-lg">Sound quality</h3>
         <Choice
           label="Sound quality"
           value={quality}
@@ -27,7 +27,7 @@ export function PrefsSheet({ open, onClose }: { open: boolean; onClose: () => vo
       </section>
 
       <section className="mt-7">
-        <h3 className="font-serif mb-2 text-lg font-bold">Tamil and other Indian lyrics</h3>
+        <h3 className="font-serif mb-2 text-lg">Tamil and other Indian lyrics</h3>
         <Choice
           label="Lyrics in Indian scripts"
           value={lyricScript}
@@ -41,7 +41,7 @@ export function PrefsSheet({ open, onClose }: { open: boolean; onClose: () => vo
       </section>
 
       <section className="mt-7">
-        <h3 className="font-serif text-lg font-bold">Where search looks</h3>
+        <h3 className="font-serif text-lg">Where search looks</h3>
         <p className="text-sm text-ink-3">{quality === 'best'
             ? 'The top one wins when two have the same song, unless another has it in FLAC.'
             : 'The top one wins when two have the same song.'}</p>
@@ -80,11 +80,11 @@ export function PrefsSheet({ open, onClose }: { open: boolean; onClose: () => vo
       </section>
 
       <section className="mt-7">
-        <h3 className="font-serif mb-3 text-lg font-bold">The walls</h3>
+        <h3 className="font-serif mb-3 text-lg">Room colour</h3>
         <Choice
-          label="Wall colour"
+          label="Room colour"
           value={light === 'song' ? 'song' : 'mine'}
-          onChange={(v) => setLight(v === 'song' ? 'song' : 'Bottle green')}
+          onChange={(v) => setLight(v === 'song' ? 'song' : 'Sage')}
           options={[
             { value: 'song', label: 'Suit the song' },
             { value: 'mine', label: 'Always one colour' },
@@ -92,7 +92,7 @@ export function PrefsSheet({ open, onClose }: { open: boolean; onClose: () => vo
         />
         {light !== 'song' && (
           <div role="radiogroup" aria-label="Colour" className="mt-4 grid grid-cols-7 gap-2">
-            {LACQUERS.map((l) => (
+            {GROUNDS.map((l) => (
               <button
                 key={l.name}
                 type="button"
@@ -101,8 +101,8 @@ export function PrefsSheet({ open, onClose }: { open: boolean; onClose: () => vo
                 aria-label={l.name}
                 title={l.name}
                 onClick={() => setLight(l.name)}
-                className={`h-14 rounded-plate transition ${light === l.name ? 'ring-2 ring-ink ring-offset-2 ring-offset-field' : ''}`}
-                style={{ background: `oklch(0.33 ${l.chroma * 1.3} ${l.hue})` }}
+                className={`h-14 rounded-plate transition ${light === l.name ? 'ring-3 ring-ink ring-offset-2 ring-offset-field' : 'ring-[1.5px] ring-ink'}`}
+                style={{ background: groundColour(l) }}
               />
             ))}
           </div>

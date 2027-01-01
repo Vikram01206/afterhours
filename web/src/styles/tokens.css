@@ -1,82 +1,98 @@
 @import "tailwindcss";
 
 /*
- * Two materials. Lacquered walls carry the music, in one of a few heritage colours
- * chosen from the cover art (lib/light.ts). Ivory stationery (.paper) carries
- * anything you read or fill in. Brass joins them. The colours are registered so
- * a change of song fades across instead of snapping.
+ * A screen print: four flat inks on one sheet, with hard edges and no shading.
+ * The same four as lib/ink.ts. The ground is sage until a song is on, then it takes
+ * the muted ink that suits the cover (lib/light.ts). It is registered so that a
+ * change of song fades across instead of snapping.
+ *
+ * A section prints on one of four surfaces:
+ *   (default)      the ground
+ *   .paper         bare sheet, for anything you read or fill in
+ *   .print-red     solid red
+ *   .print-black   solid black
  */
-@property --field { syntax: "<color>"; inherits: true; initial-value: #10291f; }
-@property --deep { syntax: "<color>"; inherits: true; initial-value: #0a1b14; }
-@property --raised { syntax: "<color>"; inherits: true; initial-value: #1c3a2d; }
-@property --line { syntax: "<color>"; inherits: true; initial-value: #3b5c4c; }
-@property --glow { syntax: "<color>"; inherits: true; initial-value: #24503c; }
-@property --lacquer { syntax: "<color>"; inherits: true; initial-value: #174231; }
+@property --ground { syntax: "<color>"; inherits: true; initial-value: #93a78d; }
 
 :root {
-  --field: oklch(0.262 0.042 163);
-  --deep: oklch(0.198 0.033 163);
-  --raised: oklch(0.325 0.045 163);
-  --line: oklch(0.455 0.042 160);
-  --glow: oklch(0.372 0.06 162);
-  --lacquer: oklch(0.345 0.065 163);
+  --sheet: #f8dfb0;
+  --red: #f4481d;
+  --black: #12130f;
 
-  --accent: oklch(0.795 0.082 84);
-  --on-accent: oklch(0.235 0.03 70);
-  --ink: oklch(0.955 0.018 88);
-  --ink-2: oklch(0.872 0.025 87);
-  --ink-3: oklch(0.775 0.03 86);
-  --danger: oklch(0.785 0.105 28);
+  --field: var(--ground);
+  --raised: var(--sheet);
+  --line: var(--black);
+  --accent: var(--red);
+  --on-accent: var(--black);
+  /* Red for words and thin lines, where the flat red would be too faint to read. */
+  --mark: var(--black);
+  --ink: var(--black);
+  --ink-2: #23261d;
+  --ink-3: #31362b;
+  --danger: #6b1006;
 
-  --font-display: "Libre Caslon Display", "Tiro Tamil", "Tiro Devanagari Hindi", "Tiro Telugu", "Tiro Kannada",
-    "Tiro Bangla", "Tiro Gurmukhi", "Noto Serif Malayalam", "Noto Serif Gujarati", Georgia, serif;
-  --font-text: "Libre Caslon Text", "Tiro Tamil", "Tiro Devanagari Hindi", "Tiro Telugu", "Tiro Kannada",
-    "Tiro Bangla", "Tiro Gurmukhi", "Noto Serif Malayalam", "Noto Serif Gujarati", Georgia, serif;
+  --font-display: "Young Serif", "Noto Serif Tamil", "Noto Serif Devanagari", "Noto Serif Telugu", "Noto Serif Kannada",
+    "Noto Serif Bengali", "Noto Serif Gurmukhi", "Noto Serif Malayalam", "Noto Serif Gujarati", Georgia, serif;
+  --font-aside: "Libre Caslon Text", "Noto Serif Tamil", "Noto Serif Devanagari", "Noto Serif Telugu", "Noto Serif Kannada",
+    "Noto Serif Bengali", "Noto Serif Gurmukhi", "Noto Serif Malayalam", "Noto Serif Gujarati", Georgia, serif;
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
-  transition:
-    --field 1.4s ease,
-    --deep 1.4s ease,
-    --raised 1.4s ease,
-    --line 1.4s ease,
-    --glow 1.4s ease,
-    --lacquer 1.4s ease;
+  transition: --ground 1.2s ease;
 }
 
-/* Stationery: the same tokens, printed on ivory in the room's own colour. */
 .paper {
-  --field: oklch(0.948 0.019 88);
-  --deep: oklch(0.918 0.024 87);
-  --raised: oklch(0.9 0.028 86);
-  --line: oklch(0.765 0.04 83);
-  --glow: oklch(0.862 0.045 85);
-  --accent: var(--lacquer);
-  --on-accent: oklch(0.965 0.016 88);
-  --ink: oklch(0.245 0.028 62);
-  --ink-2: oklch(0.36 0.03 62);
-  --ink-3: oklch(0.455 0.032 64);
-  --danger: oklch(0.47 0.15 27);
+  --field: var(--sheet);
+  --raised: #efcf96;
+  --line: #a08350;
+  --mark: #a42a07;
+  --ink-2: #302c1f;
+  --ink-3: #4d452f;
+  --danger: #98150a;
   background-color: var(--field);
   color: var(--ink);
   scrollbar-color: var(--line) transparent;
 }
 
+.print-red {
+  --field: var(--red);
+  --accent: var(--black);
+  --on-accent: var(--sheet);
+  --ink-2: var(--black);
+  --ink-3: var(--black);
+  --danger: var(--black);
+  background-color: var(--field);
+  color: var(--ink);
+}
+
+.print-black {
+  --field: var(--black);
+  --raised: #2b2c25;
+  --line: #55543f;
+  --mark: var(--red);
+  --ink: var(--sheet);
+  --ink-2: #e4cda1;
+  --ink-3: #c3b08a;
+  --danger: #ff8a68;
+  background-color: var(--field);
+  color: var(--ink);
+}
+
 @theme inline {
   --color-field: var(--field);
-  --color-deep: var(--deep);
+  --color-sheet: var(--sheet);
+  --color-black: var(--black);
   --color-raised: var(--raised);
   --color-line: var(--line);
-  --color-glow: var(--glow);
-  --color-lacquer: var(--lacquer);
   --color-accent: var(--accent);
   --color-on-accent: var(--on-accent);
+  --color-mark: var(--mark);
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
   --color-danger: var(--danger);
   --font-sans: "Libre Franklin", "Noto Sans Tamil", "Nirmala UI", system-ui, sans-serif;
-  --font-serif: var(--font-text);
+  --font-serif: var(--font-display);
   --radius-plate: 3px;
 }
 
@@ -92,17 +108,14 @@ body,
 }
 
 html {
-  background: var(--deep);
+  background: var(--sheet);
   color: var(--ink);
   font-family: "Libre Franklin", "Noto Sans Tamil", "Nirmala UI", system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
-}
-
-html {
-  scrollbar-color: var(--line) var(--deep);
+  scrollbar-color: var(--black) var(--sheet);
 }
 
 html.lenis,
@@ -121,12 +134,12 @@ label:has(input[type="checkbox"]) {
 }
 
 ::selection {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--red);
+  color: var(--black);
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ink);
   outline-offset: 3px;
 }
 
@@ -139,47 +152,75 @@ input[type="password"]:focus-visible {
 }
 
 @layer components {
+/* Young Serif comes in one weight, and it is already heavy. The Indian scripts have a
+   real bold to stand beside it, so ask for bold and never let the browser fake one. */
 .display {
   font-family: var(--font-display);
-  font-weight: 400;
-  letter-spacing: -0.012em;
-  line-height: 1.06;
+  font-weight: 700;
+  font-synthesis: none;
+  letter-spacing: -0.022em;
+  line-height: 1.02;
   text-wrap: balance;
 }
 
-/* Tamil and the other Indic scripts have tall vowel signs that need the room. */
+/* Tamil and the other Indian scripts have tall vowel signs that need the room. */
 .display:lang(ta),
 .display:lang(hi) {
   letter-spacing: 0;
-  line-height: 1.3;
+  line-height: 1.28;
+}
+
+.font-serif {
+  font-weight: 600;
+  font-synthesis: none;
+}
+
+/* Said quietly: moods, hints and film names. */
+.aside {
+  font-family: var(--font-aside);
+  font-style: italic;
+  font-weight: 400;
 }
 
 .wordmark {
   font-family: var(--font-display);
-  letter-spacing: 0.16em;
+  letter-spacing: 0.1em;
   line-height: 1;
   text-transform: uppercase;
 }
 
-/* Two fine rules, the way a menu or a programme is set. */
-.double-rule {
-  height: 4px;
-  border-block: 1px solid var(--line);
-}
-
-/* Brass inlay with notched corners, set into the lacquer. */
-.inlay {
+/* The unprinted margin of the sheet. */
+.sheet-edge {
   pointer-events: none;
   position: absolute;
-  inset: 12px;
-  border: 30px solid transparent;
-  border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cg fill='none' stroke='%23cfb07a'%3E%3Cpath stroke-opacity='.62' d='M22.5.5h55a22 22 0 0 0 22 22v55a22 22 0 0 0-22 22h-55a22 22 0 0 0-22-22v-55a22 22 0 0 0 22-22z'/%3E%3Cpath stroke-opacity='.28' d='M26 5.5h48a22 22 0 0 0 20.5 20.5v48A22 22 0 0 0 74 94.5H26A22 22 0 0 0 5.5 74V26A22 22 0 0 0 26 5.5z'/%3E%3C/g%3E%3C/svg%3E") 30 stretch;
+  inset: 0;
+  z-index: 10;
+  border: var(--edge) solid var(--sheet);
+}
+
+/* Specks and scratches where the ink has worn. Drawn once by lib/ink.ts. */
+.worn::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background-image: var(--worn, none);
+  background-size: 420px;
+}
+
+/* A hard shadow, thrown down and to the left by the same light as the turntable's. */
+.cast {
+  box-shadow: -0.7rem 0.8rem 0 var(--black);
 }
 
 .nums {
   font-variant-numeric: tabular-nums;
 }
 
+}
+
+:root {
+  --edge: clamp(9px, 1.3vw, 20px);
 }
 
 .scroll-area {
@@ -205,46 +246,45 @@ input[type="password"]:focus-visible {
 }
 
 .slider::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 6px;
-  background: linear-gradient(to right, var(--ink) var(--fill, 0%), color-mix(in oklab, var(--ink) 22%, transparent) var(--fill, 0%));
+  height: 5px;
+  background: linear-gradient(to right, var(--ink) var(--fill, 0%), color-mix(in oklab, var(--ink) 26%, transparent) var(--fill, 0%));
 }
 
 .slider::-moz-range-track {
-  height: 6px;
-  border-radius: 6px;
-  background: linear-gradient(to right, var(--ink) var(--fill, 0%), color-mix(in oklab, var(--ink) 22%, transparent) var(--fill, 0%));
+  height: 5px;
+  background: linear-gradient(to right, var(--ink) var(--fill, 0%), color-mix(in oklab, var(--ink) 26%, transparent) var(--fill, 0%));
 }
 
 .slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
-  margin-top: -5px;
+  width: 18px;
+  height: 18px;
+  margin-top: -6.5px;
+  border: 2px solid var(--black);
   border-radius: 50%;
-  background: var(--ink);
+  background: var(--red);
   transition: transform 0.2s var(--ease-out);
 }
 
 .slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  border: 0;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--black);
   border-radius: 50%;
-  background: var(--ink);
+  background: var(--red);
 }
 
 .slider:not(:disabled):hover::-webkit-slider-thumb {
-  transform: scale(1.25);
+  transform: scale(1.2);
 }
 
-/* ── The record, used flat in the room and on room sleeves ─────────────── */
+/* ── The record, seen from above. Drawn once by lib/ink.ts ─────────────── */
+/* The light on it stays still, so only the label inside turns. */
 .vinyl {
   border-radius: 50%;
-  background:
-    conic-gradient(from 20deg, transparent 0 8%, rgb(255 255 255 / 0.17) 14%, transparent 21% 50%, rgb(255 255 255 / 0.11) 63%, transparent 72%),
-    repeating-radial-gradient(circle, #14161b 0 1.5px, #0a0b0e 1.5px 3px);
+  background: var(--vinyl, none) center / 100% 100% var(--black);
 }
 
 @keyframes spin {

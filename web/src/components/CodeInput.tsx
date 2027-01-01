@@ -49,9 +49,9 @@ export function CodeInput({
           <span
             key={i}
             aria-hidden="true"
-            className={`font-serif flex h-14 w-10 items-center justify-center rounded-plate bg-deep/60 text-[1.75rem] ring-1 ring-accent/45 transition ring-inset sm:w-11 ${
+            className={`font-serif flex h-14 w-10 items-center justify-center rounded-plate bg-raised text-[1.625rem] ring-[1.5px] ring-ink transition ring-inset sm:w-11 ${
               i === 3 ? 'ml-2.5' : ''
-            } ${next ? 'group-focus-within:ring-2 group-focus-within:ring-accent' : ''} ${busy ? 'animate-pulse' : ''}`}
+            } ${next ? 'group-focus-within:ring-[3px]' : ''} ${busy ? 'animate-pulse' : ''}`}
           >
             {value[i] ?? ''}
           </span>

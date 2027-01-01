@@ -5,7 +5,7 @@ export type SearchSource = 'youtube' | 'audius' | 'archive';
 export type Quality = 'best' | 'light';
 /** How to show words that are in an Indian script. */
 export type LyricScript = 'both' | 'native' | 'latin';
-/** 'song' follows the cover art. Anything else is the name of a wall colour. */
+/** 'song' follows the cover art. Anything else is the name of a ground in lib/light.ts. */
 export type LightMode = string;
 
 export const SOURCE_INFO: Record<SearchSource, { name: string; note: string }> = {
@@ -58,8 +58,8 @@ export const usePrefs = create<Prefs>()(
     }),
     {
       name: 'afterhours:prefs',
-      version: 2,
-      // Version 1 kept a hue number here, from before the walls had names.
+      version: 3,
+      // Earlier versions kept colours here that no longer exist.
       migrate: (old) => ({ ...(old as Prefs), light: 'song' }),
     },
   ),

@@ -2,31 +2,34 @@ import { useEffect, useState } from 'react';
 import { apiUrl } from '../config';
 import { usePrefs } from './prefs';
 
-/** One wall colour. \`hue\` and \`chroma\` are OKLCH. */
-export interface Lacquer {
+/** One background ink, in OKLCH. */
+export interface Ground {
   name: string;
-  hue: number;
+  light: number;
   chroma: number;
+  hue: number;
 }
 
 /**
- * Covers can be any colour at all, and a room painted in most of them looks cheap.
- * So a cover never sets the colour itself: it picks the nearest of these, which all
- * sit well with brass and ivory.
+ * Covers can be any colour at all, and a room printed in most of them looks cheap.
+ * So a cover never sets the colour itself: it picks the nearest of these muted inks.
+ * All of them carry black type, and all of them let the red stand out.
  */
-export const LACQUERS: Lacquer[] = [
-  { name: 'Oxblood', hue: 20, chroma: 0.072 },
-  { name: 'Tobacco', hue: 54, chroma: 0.046 },
-  { name: 'Loden', hue: 122, chroma: 0.038 },
-  { name: 'Bottle green', hue: 163, chroma: 0.045 },
-  { name: 'Petrol', hue: 215, chroma: 0.045 },
-  { name: 'Navy', hue: 264, chroma: 0.055 },
-  { name: 'Aubergine', hue: 345, chroma: 0.052 },
+export const GROUNDS: Ground[] = [
+  { name: 'Rose', light: 0.765, chroma: 0.062, hue: 22 },
+  { name: 'Mustard', light: 0.775, chroma: 0.108, hue: 84 },
+  { name: 'Olive', light: 0.715, chroma: 0.068, hue: 114 },
+  { name: 'Sage', light: 0.706, chroma: 0.043, hue: 139 },
+  { name: 'Teal', light: 0.69, chroma: 0.056, hue: 196 },
+  { name: 'Sky', light: 0.735, chroma: 0.055, hue: 240 },
+  { name: 'Lilac', light: 0.725, chroma: 0.05, hue: 312 },
 ];
 
-export const BOTTLE_GREEN = LACQUERS[3]!;
+export const SAGE = GROUNDS[3]!;
 /** For black and white covers. */
-export const EBONY: Lacquer = { name: 'Ebony', hue: 62, chroma: 0.01 };
+export const NEWSPRINT: Ground = { name: 'Newsprint', light: 0.79, chroma: 0.014, hue: 90 };
+
+export const groundColour = ({ light, chroma, hue }: Ground): string => `oklch(${light} ${chroma} ${hue})`;
 
 const BINS = 24;
 const SIDE = 32;
@@ -48,8 +51,8 @@ function toOklch(r: number, g: number, b: number): [number, number, number] {
 
 const hueGap = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 
-/** The wall colour closest to the strongest colour in a picture. */
-export function lacquerFromPixels(data: Uint8ClampedArray): Lacquer {
+/** The ground closest to the strongest colour in a picture. */
+export function groundFromPixels(data: Uint8ClampedArray): Ground {
   const bins = Array.from({ length: BINS }, () => ({ weight: 0, x: 0, y: 0 }));
   let colourful = 0;
   let counted = 0;
@@ -66,22 +69,10 @@ export function lacquerFromPixels(data: Uint8ClampedArray): Lacquer {
     bin.y += Math.sin(rad) * weight;
   }
   // One bright detail on a white cover is enough to colour the room.
-  if (colourful / Math.max(1, counted) < 0.04) return EBONY;
+  if (colourful / Math.max(1, counted) < 0.04) return NEWSPRINT;
   const main = bins.reduce((best, b) => (b.weight > best.weight ? b : best));
   const hue = ((Math.atan2(main.y, main.x) * 180) / Math.PI + 360) % 360;
-  return LACQUERS.reduce((best, l) => (hueGap(l.hue, hue) < hueGap(best.hue, hue) ? l : best));
-}
-
-export function lacquerToVars({ hue, chroma }: Lacquer): Record<string, string> {
-  const col = (l: number, c: number) => `oklch(${l} ${c.toFixed(4)} ${hue})`;
-  return {
-    '--field': col(0.262, chroma * 0.93),
-    '--deep': col(0.198, chroma * 0.73),
-    '--raised': col(0.325, chroma),
-    '--line': col(0.455, chroma * 0.93),
-    '--glow': col(0.372, chroma * 1.33),
-    '--lacquer': col(0.345, chroma * 1.45),
-  };
+  return GROUNDS.reduce((best, g) => (hueGap(g.hue, hue) < hueGap(best.hue, hue) ? g : best));
 }
 
 function proxied(url: string): string {
@@ -109,7 +100,7 @@ export function loadCover(url: string): Promise<HTMLImageElement> {
   return run;
 }
 
-async function lacquerFromCover(url: string): Promise<Lacquer> {
+async function groundFromCover(url: string): Promise<Ground> {
   try {
     const img = await loadCover(url);
     const canvas = document.createElement('canvas');
@@ -117,33 +108,27 @@ async function lacquerFromCover(url: string): Promise<Lacquer> {
     canvas.height = SIDE;
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
     ctx.drawImage(img, 0, 0, SIDE, SIDE);
-    return lacquerFromPixels(ctx.getImageData(0, 0, SIDE, SIDE).data);
+    return groundFromPixels(ctx.getImageData(0, 0, SIDE, SIDE).data);
   } catch {
-    return BOTTLE_GREEN;
+    return SAGE;
   }
 }
 
-/** Paint the whole page to suit a cover, or in the colour this listener picked. */
+/** Print the whole page on a colour that suits a cover, or on the one this listener picked. */
 export function useRoomLight(artworkUrl: string | null | undefined): void {
   const picked = usePrefs((s) => s.light);
-  const [fromArt, setFromArt] = useState<Lacquer>(BOTTLE_GREEN);
+  const [fromArt, setFromArt] = useState<Ground>(SAGE);
   useEffect(() => {
     let live = true;
-    if (!artworkUrl) setFromArt(BOTTLE_GREEN);
-    else void lacquerFromCover(artworkUrl).then((l) => live && setFromArt(l));
+    if (!artworkUrl) setFromArt(SAGE);
+    else void groundFromCover(artworkUrl).then((g) => live && setFromArt(g));
     return () => {
       live = false;
     };
   }, [artworkUrl]);
   useEffect(() => {
-    const lacquer = (picked !== 'song' && LACQUERS.find((l) => l.name === picked)) || fromArt;
-    const root = document.documentElement;
-    for (const [k, v] of Object.entries(lacquerToVars(lacquer))) root.style.setProperty(k, v);
+    const ground = (picked !== 'song' && GROUNDS.find((g) => g.name === picked)) || fromArt;
+    document.documentElement.style.setProperty('--ground', groundColour(ground));
   }, [fromArt, picked]);
-  useEffect(
-    () => () => {
-      for (const k of Object.keys(lacquerToVars(BOTTLE_GREEN))) document.documentElement.style.removeProperty(k);
-    },
-    [],
-  );
+  useEffect(() => () => void document.documentElement.style.removeProperty('--ground'), []);
 }

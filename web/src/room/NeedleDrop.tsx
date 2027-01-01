@@ -35,19 +35,25 @@ export function NeedleDrop({ onDone }: { onDone: () => void }) {
       return;
     }
     setArrivalGain(0);
-    const bail = setTimeout(finish, LOAD_LIMIT_MS);
+    let bail = setTimeout(finish, LOAD_LIMIT_MS);
 
     const track = useRoomStore.getState().playback.track;
     const title = track ? splitTitle(track.title).title : useRoomStore.getState().roomName;
     void Promise.all([
       import('../three/needleScene'),
-      import('../three/parts').then((m) => m.labelFonts()),
+      import('../three/print').then((m) => m.labelFonts()),
       track?.artworkUrl ? loadCover(track.artworkUrl).catch(() => null) : null,
     ])
       .then(([{ createNeedleScene, NEEDLE_LENGTH, TOUCH_AT }, , cover]) => {
         if (cancelled || !canvas.current || !root.current) return;
         clearTimeout(bail);
-        scene = createNeedleScene(canvas.current, { title, cover });
+        // Browsers slow animation right down in a tab nobody is looking at. The music must not wait for it.
+        bail = setTimeout(finish, NEEDLE_LENGTH * 1000 + 1500);
+        scene = createNeedleScene(canvas.current, {
+          title,
+          cover,
+          ground: getComputedStyle(root.current).backgroundColor,
+        });
         const clock = { t: 0 };
         scene.draw(0);
         timeline = gsap
@@ -75,8 +81,9 @@ export function NeedleDrop({ onDone }: { onDone: () => void }) {
   }, []);
 
   return (
-    <div ref={root} role="status" aria-label={`Going into ${roomName}`} className="fixed inset-0 z-[70] cursor-pointer bg-[#0c0705]">
-      <canvas ref={canvas} className="h-full w-full opacity-0" />
+    <div ref={root} role="status" aria-label={`Going into ${roomName}`} className="worn fixed inset-0 z-[70] cursor-pointer bg-field">
+      <canvas ref={canvas} className="relative h-full w-full opacity-0" />
+      <span className="sheet-edge" />
     </div>
   );
 }

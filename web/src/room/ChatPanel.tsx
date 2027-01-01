@@ -39,7 +39,7 @@ export function ChatPanel() {
     <div className="flex h-full min-h-0 flex-col">
       <div ref={list} className="scroll-area min-h-0 flex-1 px-4" role="log" aria-label="Chat">
         {messages.length === 0 ? (
-          <p className="font-serif flex h-full items-center justify-center px-8 text-center text-xl text-ink-2 italic">
+          <p className="font-serif flex h-full items-center justify-center px-8 text-center text-xl text-balance text-ink-2">
             Nobody has said anything yet. Start with the song.
           </p>
         ) : (
@@ -88,7 +88,7 @@ export function ChatPanel() {
                     <p
                       lang={langOf(m.text)}
                       className={`inline-block rounded-plate px-3.5 py-2 text-left text-base break-words [overflow-wrap:anywhere] ${
-                        mine ? 'bg-accent text-on-accent' : 'bg-raised'
+                        mine ? 'bg-ink text-sheet' : 'bg-raised'
                       }`}
                     >
                       {m.text}
@@ -112,7 +112,7 @@ export function ChatPanel() {
           sendTyping(false);
           setDraft('');
         }}
-        className="mx-4 mb-4 flex h-12 items-center border-b border-ink-3 pl-1.5 focus-within:border-accent focus-within:shadow-[0_1px_0_var(--accent)]"
+        className="mx-4 mb-4 flex h-12 items-center border-b-[1.5px] border-ink pl-1.5 focus-within:border-mark focus-within:shadow-[0_1.5px_0_var(--mark)]"
       >
         <input
           type="text"

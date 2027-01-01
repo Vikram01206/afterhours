@@ -4,16 +4,16 @@ import type { DoodlePoint, DoodleStroke } from '@afterhours/shared';
 import { Choice, IconButton } from '../components/ui';
 import { useRoomStore } from '../state/useRoomStore';
 
-/** Chalks for a green slate. */
+/** The poster's own inks, on black. */
 const INKS = [
-  { name: 'Ivory', hex: '#f3ead6' },
-  { name: 'Brass', hex: '#d8b878' },
-  { name: 'Rose', hex: '#d98a80' },
-  { name: 'Terracotta', hex: '#c9713f' },
-  { name: 'Powder blue', hex: '#9dbad6' },
-  { name: 'Sage', hex: '#9fc2a0' },
+  { name: 'Cream', hex: '#f8dfb0' },
+  { name: 'Red', hex: '#f4481d' },
+  { name: 'Mustard', hex: '#e5ab3b' },
+  { name: 'Rose', hex: '#eaa08c' },
+  { name: 'Sky', hex: '#8fb4cf' },
+  { name: 'Sage', hex: '#93a78d' },
 ];
-const PAPER = '#173026';
+const PAPER = '#12130f';
 
 function drawStroke(ctx: CanvasRenderingContext2D, stroke: DoodleStroke, w: number, h: number, alpha = 1): void {
   if (!stroke.points.length) return;
@@ -215,7 +215,7 @@ export function DrawPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 px-4 pb-4">
-      <div className="relative min-h-[240px] flex-1 overflow-hidden rounded-plate shadow-[inset_0_0_0_1px_#cfb07a66,inset_0_2px_24px_rgb(0_0_0/0.45)]" style={{ backgroundColor: PAPER }}>
+      <div className="relative min-h-[240px] flex-1 overflow-hidden rounded-plate" style={{ backgroundColor: PAPER }}>
         <canvas
           ref={canvasRef}
           aria-label="Shared drawing"
@@ -226,7 +226,7 @@ export function DrawPanel() {
           className={`h-full w-full ${doodleLocked ? 'cursor-not-allowed' : 'cursor-crosshair touch-none'}`}
         />
         {doodles.length === 0 && floatingDoodles.length === 0 && (
-          <p className="pointer-events-none absolute inset-0 flex items-center justify-center font-serif px-8 text-center text-xl text-[#f3ead6]/65 italic">
+          <p className="pointer-events-none absolute inset-0 flex items-center justify-center font-serif px-8 text-center text-xl text-balance text-sheet/75">
             {doodleLocked ? 'The host has locked the drawing.' : 'Draw here. Everyone sees it as you go.'}
           </p>
         )}
@@ -245,7 +245,7 @@ export function DrawPanel() {
               disabled={doodleLocked}
               onClick={() => setColor(ink.hex)}
               className={`h-8 w-8 rounded-full transition active:scale-85 disabled:opacity-40 ${
-                color === ink.hex ? 'ring-3 ring-ink ring-offset-2 ring-offset-deep' : ''
+                color === ink.hex ? 'ring-3 ring-ink ring-offset-2 ring-offset-field' : 'ring-[1.5px] ring-ink'
               }`}
               style={{ backgroundColor: ink.hex }}
             />
@@ -297,7 +297,7 @@ export function DrawPanel() {
             <IconButton
               label={confirmClear ? 'Really wipe it?' : 'Wipe the drawing'}
               disabled={doodleLocked || doodles.length === 0}
-              className={confirmClear ? '!bg-danger !text-deep' : ''}
+              className={confirmClear ? '!bg-danger !text-sheet' : ''}
               onBlur={() => setConfirmClear(false)}
               onClick={() => {
                 if (confirmClear) clearDoodle();

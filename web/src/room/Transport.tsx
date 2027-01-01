@@ -69,7 +69,7 @@ export function PlayButton({ size = 68 }: { size?: number }) {
       disabled={!hasTrack}
       onClick={toggle}
       style={{ width: size, height: size }}
-      className="inline-flex shrink-0 items-center justify-center rounded-full bg-ink text-deep transition duration-200 hover:scale-105 active:scale-90 disabled:opacity-35"
+      className="inline-flex shrink-0 items-center justify-center rounded-full bg-ink text-sheet transition duration-200 hover:scale-105 active:scale-90 disabled:opacity-35"
     >
       <Icon size={size * 0.44} weight="fill" />
     </button>
@@ -127,7 +127,7 @@ export function Reactions() {
   return (
     <div className="flex items-center" role="group" aria-label="React">
       {ALLOWED_REACTION_SYMBOLS.map((symbol) => (
-        <IconButton key={symbol} label={reactionName(symbol)} size={42} onClick={() => send(symbol)} className="hover:!text-accent">
+        <IconButton key={symbol} label={reactionName(symbol)} size={42} onClick={() => send(symbol)} className="hover:!bg-accent">
           <ReactionIcon symbol={symbol} />
         </IconButton>
       ))}

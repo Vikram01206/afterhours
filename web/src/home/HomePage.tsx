@@ -128,7 +128,8 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
   const lastRoom = myRooms[0] ?? null;
 
   return (
-    <div className="relative bg-deep">
+    <div className="relative">
+      <span className="sheet-edge !fixed !z-30" />
       <header className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 px-9 py-8 sm:px-12 lg:px-16">
         <a href="/" className="wordmark text-lg sm:text-xl">
           Afterhours
@@ -156,15 +157,15 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
       <main>
         <Journey>
           <div className="w-full max-w-xl">
-            <h1 className="display text-[clamp(3.1rem,7.4vw,8rem)] text-nowrap">
+            <h1 className="display text-[clamp(3rem,5.5vw,7rem)] text-nowrap">
               Same song,
               <br />
               same second.
             </h1>
-            <p className="mt-4 max-w-[38ch] text-base text-ink-2 md:mt-5 md:max-w-[34ch] md:text-xl">
+            <p className="mt-3.5 max-w-[38ch] text-base text-ink-2 md:mt-5 md:max-w-[34ch] md:text-xl md:landscape:max-w-[min(34ch,33vw)]">
               Open a room, send the link, and hear it together from wherever you all are.
             </p>
-            <div className="mt-5 flex items-center gap-2 md:mt-7 md:gap-3">
+            <div className="mt-4 flex items-center gap-2 md:mt-7 md:gap-3">
               {lastRoom ? (
                 <Button
                   size="lg"
@@ -185,8 +186,8 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
                 </Button>
               )}
             </div>
-            <div className="mt-5 md:mt-7">
-              <p className="mb-2 text-base font-medium text-ink-2">Have a room code?</p>
+            <div className="mt-4 md:mt-7">
+              <p className="mb-1.5 text-base font-medium text-ink-2">Have a room code?</p>
               <CodeInput
                 value={code}
                 busy={busyCode !== null && busyCode === code}
@@ -210,9 +211,9 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
           </div>
         </Journey>
 
-        <section ref={crateRef} className="overflow-hidden px-5 py-24 sm:px-10 md:py-32 lg:px-16">
-          <div className="mx-auto max-w-6xl">
-            <h2 className="display text-[clamp(2.75rem,6vw,5.5rem)]">
+        <section ref={crateRef} className="print-red worn relative overflow-hidden px-7 py-24 sm:px-10 md:py-32 lg:px-16">
+          <div className="relative mx-auto max-w-6xl">
+            <h2 className="display text-[clamp(2.4rem,5.4vw,5rem)]">
               {allRooms.length > 0 ? 'Flick through the crate' : 'The crate is empty'}
             </h2>
             {lobbyError && (
@@ -239,7 +240,7 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
           <p
             ref={promiseRef}
             aria-label={PROMISE}
-            className="display mx-auto max-w-6xl text-[clamp(2.75rem,8vw,7.5rem)]"
+            className="display mx-auto max-w-6xl text-[clamp(2.5rem,7.2vw,6.75rem)]"
           >
             {PROMISE.split(' ').map((w, i) => (
               <span key={i} aria-hidden="true" className="w">
@@ -249,10 +250,9 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
           </p>
         </section>
 
-        <footer className="relative flex flex-wrap items-center justify-between gap-8 bg-[oklch(0.285_0.082_20)] px-10 py-20 sm:px-16 lg:px-24">
-          <span className="inlay" />
-          <span className="wordmark text-[clamp(1.75rem,6.4vw,5.5rem)] text-accent">Afterhours</span>
-          <Button size="lg" onClick={() => setCreating(true)}>
+        <footer className="print-black worn relative flex flex-wrap items-center justify-between gap-8 px-10 py-20 sm:px-16 md:py-28 lg:px-24">
+          <span className="wordmark relative text-[clamp(1.75rem,6vw,5rem)]">Afterhours</span>
+          <Button size="lg" className="relative" onClick={() => setCreating(true)}>
             Start a room
           </Button>
         </footer>

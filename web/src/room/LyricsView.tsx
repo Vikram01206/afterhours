@@ -17,7 +17,7 @@ function nowSec(): number {
 }
 
 const FONT =
-  '"Libre Caslon Text", "Noto Serif Tamil", "Tiro Devanagari Hindi", "Tiro Telugu", "Tiro Kannada", "Tiro Bangla", "Tiro Gurmukhi", "Noto Serif Malayalam", "Noto Serif Gujarati", Georgia, serif';
+  '"Young Serif", "Noto Serif Tamil", "Noto Serif Devanagari", "Noto Serif Telugu", "Noto Serif Kannada", "Noto Serif Bengali", "Noto Serif Gurmukhi", "Noto Serif Malayalam", "Noto Serif Gujarati", Georgia, serif';
 
 // The lyrics element draws inside its own shadow root, so it gets its own sheet.
 // Custom properties still reach it, which is how it follows the song's light.
@@ -28,13 +28,23 @@ const SHADOW_CSS = `
   :host {
     --lyplus-font-size-base: var(--lyric-size, 34px);
     --lyplus-text-primary: var(--ink);
-    --lyplus-text-secondary: color-mix(in oklab, var(--ink) 42%, transparent);
+    --lyplus-text-secondary: color-mix(in oklab, var(--ink) 54%, transparent);
+    --lyplus-inactive-text-opacity: 0.54;
+    --am-lyrics-deselected-line-opacity: 0.92;
+    /* Ink on paper is never out of focus. */
+    --am-lyrics-blur-past: 0px;
+    --am-lyrics-blur-future-1: 0px;
+    --am-lyrics-blur-future-2: 0px;
+    --am-lyrics-blur-future-3: 0px;
+    --lyplus-blur-amount: 0px;
     --lyrics-highlight-color: var(--ink);
     --lyplus-font-size-subtext: 0.52em;
     --am-lyrics-transliteration-line-gap: 7px;
     font-weight: 700;
+    font-synthesis: none;
     background: transparent !important;
   }
+  .char-motion[data-glow]::after { text-shadow: none !important; }
   .lyrics-syllable.transliteration { font-family: "Libre Caslon Text", Georgia, serif; font-style: italic; font-weight: 400; opacity: 0.86; }
   .lyrics-container { padding-top: 12% !important; padding-bottom: 50% !important; background: transparent !important; }
 `;
@@ -152,7 +162,7 @@ export function LyricsView() {
         <div className="pointer-events-none absolute inset-x-4 bottom-16 flex justify-center">
           <div className="paper flex max-w-md items-center gap-3 rounded-plate py-2.5 pr-5 pl-3">
             <Avatar name={activePin.displayName} color={activePin.avatarColor} size={32} />
-            <p lang={langOf(activePin.text)} className="font-serif text-base italic">{activePin.text}</p>
+            <p lang={langOf(activePin.text)} className="aside text-base">{activePin.text}</p>
           </div>
         </div>
       )}
@@ -178,7 +188,7 @@ export function LyricsView() {
                 onKeyDown={(e) => e.key === 'Escape' && setPinning(null)}
                 aria-label={`Note at ${formatTime(pinning)}`}
                 placeholder={`Say something about ${formatTime(pinning)}`}
-                className="font-serif h-11 min-w-0 flex-1 rounded-plate bg-deep px-4 text-base placeholder:text-ink-3 placeholder:italic"
+                className="h-11 min-w-0 flex-1 rounded-plate bg-raised px-4 text-base placeholder:text-ink-3"
               />
               <Button type="submit">Pin it</Button>
             </form>

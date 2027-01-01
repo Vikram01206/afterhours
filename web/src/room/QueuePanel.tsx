@@ -103,8 +103,8 @@ export function QueuePanel() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="px-4 pb-3">
-        <div className="flex h-12 items-center gap-3 border-b border-ink-3 pr-0.5 pl-1.5 focus-within:border-accent focus-within:shadow-[0_1px_0_var(--accent)]">
-          <MagnifyingGlass size={22} className={searching ? 'animate-pulse text-accent' : 'text-ink-2'} />
+        <div className="flex h-12 items-center gap-3 border-b-[1.5px] border-ink pr-0.5 pl-1.5 focus-within:border-mark focus-within:shadow-[0_1.5px_0_var(--mark)]">
+          <MagnifyingGlass size={22} className={searching ? 'animate-pulse text-mark' : 'text-ink-2'} />
           <input
             id="song-search"
             type="text"
@@ -115,7 +115,7 @@ export function QueuePanel() {
             aria-label="Search for a song"
             placeholder="Song, artist or film"
             autoComplete="off"
-            className="font-serif h-full min-w-0 flex-1 bg-transparent text-lg placeholder:text-ink-3 placeholder:italic"
+            className="h-full min-w-0 flex-1 bg-transparent text-lg placeholder:text-ink-3"
           />
           {query && (
             <IconButton label="Clear search" size={40} onClick={() => setQuery('')}>
@@ -395,7 +395,7 @@ function Votes() {
           return (
             <motion.li layout key={c.id} className="relative overflow-hidden">
               <motion.span
-                className="absolute inset-0 origin-left bg-glow/70"
+                className="absolute inset-0 origin-left bg-accent/30"
                 initial={false}
                 animate={{ scaleX: c.voterIds.length / top }}
                 transition={{ type: 'spring', stiffness: 160, damping: 24 }}
@@ -413,7 +413,7 @@ function Votes() {
                     aria-label={`${mine ? 'Take back your vote for' : 'Vote for'} ${c.track.title}. ${c.voterIds.length} votes`}
                     onClick={() => toggleVote(c.id)}
                     className={`nums flex h-10 items-center gap-1.5 rounded-plate px-3.5 text-base font-semibold transition active:scale-95 ${
-                      mine ? 'bg-accent text-on-accent' : 'bg-raised text-ink hover:bg-line'
+                      mine ? 'bg-accent text-on-accent' : 'bg-raised text-ink hover:brightness-105'
                     }`}
                   >
                     <ThumbsUp size={18} weight={mine ? 'fill' : 'bold'} />
@@ -541,7 +541,7 @@ function Files() {
               <IconButton
                 label={confirming === u.id ? `Really delete ${u.title}?` : `Delete ${u.title}`}
                 size={38}
-                className={confirming === u.id ? '!bg-danger !text-deep' : ''}
+                className={confirming === u.id ? '!bg-danger !text-sheet' : ''}
                 onBlur={() => setConfirming(null)}
                 onClick={() => {
                   if (confirming !== u.id) {

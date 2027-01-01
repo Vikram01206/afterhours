@@ -1,30 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, LockSimple, PencilSimple, Plus, Trash } from '@phosphor-icons/react';
 import type { RoomSummary } from '@afterhours/shared';
-import { Avatar, Button, IconButton } from '../components/ui';
-import { resolveArtworkUrl } from '../config';
-import { LACQUERS, lacquerToVars } from '../lib/light';
+import { Avatar, Button, CoverImage, IconButton } from '../components/ui';
+import { GROUNDS, groundColour } from '../lib/light';
 import { gsap, reducedMotion } from '../lib/smooth';
 import { langOf, splitTitle } from '../lib/titles';
 
-function lacquerFor(code: string) {
+function groundFor(code: string) {
   let h = 0;
   for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return LACQUERS[h % LACQUERS.length]!;
+  return groundColour(GROUNDS[h % GROUNDS.length]!);
 }
 
+/** Every room has a small poster of its own. The cover of what is playing goes over it. */
 function Sleeve({ room }: { room: RoomSummary }) {
-  const art = resolveArtworkUrl(room.currentTrack?.artworkUrl, 900);
-  if (art) return <img src={art} alt="" draggable={false} className="h-full w-full rounded-[2px] object-cover" />;
   return (
-    <div
-      className="relative flex h-full w-full items-center justify-center rounded-[2px] p-[14%] text-center"
-      style={{ ...lacquerToVars(lacquerFor(room.code)), background: 'var(--lacquer)' } as React.CSSProperties}
-    >
-      <span className="inlay" />
-      <span lang={langOf(room.name)} className="display line-clamp-4 text-[clamp(1.5rem,11cqw,3.25rem)] text-accent">
+    <div className="worn relative h-full w-full overflow-hidden p-[8%]" style={{ background: groundFor(room.code) }}>
+      <span className="vinyl absolute -right-[30%] -bottom-[34%] h-[94%] w-[94%]">
+        <span className="absolute inset-[32%] flex items-center justify-center rounded-full bg-[var(--red)] ring-2 ring-sheet">
+          <span className="h-[9%] w-[9%] rounded-full bg-black" />
+        </span>
+      </span>
+      <span lang={langOf(room.name)} className="display relative line-clamp-3 text-[clamp(1.5rem,12cqw,3.4rem)]">
         {room.name}
       </span>
+      <CoverImage url={room.currentTrack?.artworkUrl} px={900} />
     </div>
   );
 }
@@ -63,8 +63,8 @@ export function Crate({
       const d = i - v;
       if (d >= 0) {
         // Waiting behind, each one a little higher and further back
-        el.style.transform = `translate3d(0, ${-d * 16}px, ${-d * 105}px) rotateX(${Math.min(d, 1) * -7}deg)`;
-        el.style.opacity = String(Math.max(0, Math.min(1, 5.5 - d)));
+        el.style.transform = `translate3d(0, ${-d * 17}px, ${-d * 84}px) rotateX(${Math.min(d, 1) * -7}deg)`;
+        el.style.opacity = String(Math.max(0, Math.min(1, (3.6 - d) * 2.5)));
       } else {
         // Already flicked past: falls toward the viewer and out of the way
         const t = Math.min(1, -d);
@@ -72,8 +72,7 @@ export function Crate({
         el.style.opacity = String(Math.max(0, 1 - Math.max(0, t - 0.45) * 2.2));
       }
       el.style.zIndex = String(100 - Math.round(Math.abs(d) * 10) - (d < 0 ? 0 : 1));
-      el.style.visibility = d < -1.05 || d > 5.5 ? 'hidden' : 'visible';
-      el.style.filter = d > 0 ? `brightness(${Math.max(0.4, 1 - d * 0.16)})` : 'none';
+      el.style.visibility = d < -1.05 || d > 3.6 ? 'hidden' : 'visible';
     });
   };
 
@@ -102,9 +101,9 @@ export function Crate({
     if (!box.current || reducedMotion()) return;
     const tween = gsap.fromTo(
       box.current,
-      { rotateY: -74, rotateX: 16, y: 120 },
+      { rotateY: -66, rotateX: 16, y: 120 },
       {
-        rotateY: -22,
+        rotateY: -15,
         rotateX: 5,
         y: 0,
         ease: 'none',
@@ -177,20 +176,20 @@ export function Crate({
         <div
           ref={box}
           className="absolute inset-0"
-          style={{ transformStyle: 'preserve-3d', transform: 'rotateX(5deg) rotateY(-22deg)' }}
+          style={{ transformStyle: 'preserve-3d', transform: 'rotateX(5deg) rotateY(-15deg)' }}
         >
         {[...rooms, null].map((r, i) => (
           <div
             key={r?.code ?? 'new'}
             data-sleeve={i}
-            className="absolute inset-0 cursor-pointer shadow-[0_24px_50px_-12px_rgb(0_0_0/0.65)]"
+            className="cast absolute inset-0 cursor-pointer bg-sheet outline-2 outline-black"
             style={{ transformOrigin: '50% 100%', willChange: 'transform', containerType: 'inline-size' }}
           >
             {r ? (
               <Sleeve room={r} />
             ) : (
-              <div className="paper flex h-full w-full flex-col items-center justify-center gap-[6%] rounded-[2px] p-[12%] text-center outline-1 -outline-offset-12 outline-line">
-                <span className="display text-[clamp(1.5rem,11cqw,3.25rem)]">A blank sleeve, yours to fill</span>
+              <div className="paper flex h-full w-full flex-col items-center justify-center gap-[6%] p-[12%] text-center outline-[1.5px] -outline-offset-12 outline-black">
+                <span className="display text-[clamp(1.4rem,10cqw,2.75rem)]">A blank sleeve, yours to fill</span>
                 <Plus size={40} />
               </div>
             )}
@@ -199,18 +198,18 @@ export function Crate({
         </div>
       </div>
 
-      <div className="min-h-[17rem] text-center md:text-left" aria-live="polite">
+      <div className="min-h-[17rem] pt-5 text-center md:pt-0 md:text-left" aria-live="polite">
         {room ? (
           <>
             <p className="flex items-center justify-center gap-2 text-base text-ink-3 md:justify-start">
               {room.hasPassword && <LockSimple size={18} weight="fill" aria-label="Needs a password" />}
               {owned ? 'Your room' : room.memberCount > 0 ? `Hosted by ${room.hostName}` : 'Open to everyone'}
             </p>
-            <h3 lang={langOf(room.name)} className="display mt-2 text-[clamp(2.75rem,5.6vw,4.75rem)]">
+            <h3 lang={langOf(room.name)} className="display mt-2 text-[clamp(2.25rem,4.6vw,4rem)]">
               {room.name}
             </h3>
             {room.description && (
-              <p lang={langOf(room.description)} className="font-serif mt-3 text-xl text-ink-2 italic">
+              <p lang={langOf(room.description)} className="aside mt-3 text-xl text-ink-2">
                 {room.description}
               </p>
             )}
@@ -223,7 +222,7 @@ export function Crate({
               <div className="mt-4 flex items-center justify-center gap-3 md:justify-start">
                 <span className="flex -space-x-2">
                   {room.members.slice(0, 5).map((m, i) => (
-                    <span key={i} className="rounded-full ring-2 ring-deep">
+                    <span key={i} className="rounded-full">
                       <Avatar name={m.displayName} color={m.avatarColor} size={32} />
                     </span>
                   ))}
@@ -249,7 +248,7 @@ export function Crate({
           </>
         ) : (
           <>
-            <h3 className="display text-[clamp(2.75rem,5.6vw,4.75rem)]">Start your own</h3>
+            <h3 className="display text-[clamp(2.25rem,4.6vw,4rem)]">Start your own</h3>
             <p className="mx-auto mt-3 max-w-[34ch] text-lg text-ink-2 md:mx-0">
               Name it, send the code, and put the first song on.
             </p>

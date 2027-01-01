@@ -25,12 +25,12 @@ export function People({ onInvite }: { onInvite: () => void }) {
             key={m.memberId}
             type="button"
             onClick={() => setOpen(true)}
-            className="relative flex w-16 flex-col items-center gap-1.5 rounded-plate py-1 transition hover:bg-raised/70"
+            className="relative flex w-16 flex-col items-center gap-1.5 rounded-plate py-1 transition hover:bg-raised"
           >
             <span className="relative">
               <Avatar name={m.displayName} color={m.avatarColor} size={44} />
               {m.isHost && (
-                <span title="Host" className="absolute -top-1.5 -right-1.5 rounded-full bg-accent p-0.5 text-on-accent">
+                <span title="Host" className="absolute -top-1.5 -right-1.5 rounded-full bg-ink p-[3px] text-sheet">
                   <CrownSimple size={13} weight="fill" />
                 </span>
               )}
@@ -39,13 +39,13 @@ export function People({ onInvite }: { onInvite: () => void }) {
                   {[0, 1, 2].map((i) => (
                     <span
                       key={i}
-                      className="typing-dot h-1 w-1 rounded-full bg-deep"
+                      className="typing-dot h-1 w-1 rounded-full bg-sheet"
                       style={{ animationDelay: `${i * 0.16}s` }}
                     />
                   ))}
                 </span>
               ) : drawing[m.memberId] ? (
-                <span className="absolute -right-2 -bottom-1 rounded-full bg-ink p-1 text-deep" title="Drawing">
+                <span className="absolute -right-2 -bottom-1 rounded-full bg-ink p-1 text-sheet" title="Drawing">
                   <PencilSimpleLine size={13} weight="bold" />
                 </span>
               ) : null}
@@ -54,7 +54,7 @@ export function People({ onInvite }: { onInvite: () => void }) {
                 .map((r) => (
                   <span
                     key={r.id}
-                    className="float-up pointer-events-none absolute top-0 left-1/2 z-30 -ml-5 text-accent"
+                    className="float-up pointer-events-none absolute top-0 left-1/2 z-30 -ml-5 text-accent drop-shadow-[-2px_2px_0_var(--black)]"
                     style={{ '--drift': `${r.drift}px` } as React.CSSProperties}
                   >
                     <ReactionIcon symbol={r.symbol} size={40} />
@@ -74,9 +74,9 @@ export function People({ onInvite }: { onInvite: () => void }) {
         <button
           type="button"
           onClick={onInvite}
-          className="flex w-16 flex-col items-center gap-1.5 rounded-plate py-1 text-ink-2 transition hover:bg-raised/70 hover:text-ink"
+          className="flex w-16 flex-col items-center gap-1.5 rounded-plate py-1 text-ink-2 transition hover:bg-raised hover:text-ink"
         >
-          <span className="flex h-11 w-11 items-center justify-center rounded-full ring-1 ring-accent/60 ring-inset">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full ring-[1.5px] ring-ink ring-inset">
             <UserPlus size={22} />
           </span>
           <span className="text-sm">Invite</span>
