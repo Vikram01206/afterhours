@@ -22,6 +22,8 @@ interface Prefs {
   moveSource: (id: SearchSource, by: -1 | 1) => void;
   light: LightMode;
   setLight: (light: LightMode) => void;
+  theme: 'auto' | 'day' | 'night';
+  setTheme: (theme: 'auto' | 'day' | 'night') => void;
   lyricScript: LyricScript;
   setLyricScript: (script: LyricScript) => void;
 }
@@ -53,6 +55,8 @@ export const usePrefs = create<Prefs>()(
         }),
       light: 'song',
       setLight: (light) => set({ light }),
+      theme: 'auto',
+      setTheme: (theme) => set({ theme }),
       lyricScript: 'both',
       setLyricScript: (lyricScript) => set({ lyricScript }),
     }),

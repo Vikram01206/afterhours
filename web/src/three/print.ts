@@ -220,6 +220,17 @@ export const solid = (press: Press, lit: string, shade: string = INK.black, cut 
     uCut: { value: cut },
   });
 
+/** Any CSS colour as red, green and blue from 0 to 1. */
+export function readColour(css: string): Vector3 {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = css;
+  ctx.fillRect(0, 0, 1, 1);
+  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+  return new Vector3(r! / 255, g! / 255, b! / 255);
+}
+
 /** The label needs these before it is painted, because it is only painted once. */
 export const labelFonts = () =>
   Promise.all(
@@ -352,10 +363,15 @@ export interface PrintTable {
   group: Group;
   /** `radius`: which groove the needle is over. `lift`: 1 is raised clear, 0 is playing. */
   place(radius: number, lift: number): void;
+  /** Change the paper behind it and the colour of the deck, for day and night. */
+  paint(ground: Vector3, night: boolean): void;
 }
 
+/** In the dark a cream deck would be a lamp, so it is stained wood instead. The light on the record stays cream. */
+const DECK_AT_NIGHT = '#4a4634';
+
 /** Everything under and around the record: deck, platter, tonearm, and their shadows. */
-export function makeTable(press: Press, ground: Vector3 = vec(INK.sage)): PrintTable {
+export function makeTable(press: Press, ground: Vector3 = vec(INK.sage), night = false): PrintTable {
   const group = new Group();
   const black = solid(press, INK.black);
   const cream = solid(press, INK.cream);
@@ -373,13 +389,15 @@ export function makeTable(press: Press, ground: Vector3 = vec(INK.sage)): PrintT
   const W = 4.5;
   const D = 4.1;
   const midX = 0.5;
-  add(new BoxGeometry(W, D, 0.42), cream, midX, 0, DECK_TOP - 0.21);
+  const wood = solid(press, night ? DECK_AT_NIGHT : INK.cream);
+  add(new BoxGeometry(W, D, 0.42), wood, midX, 0, DECK_TOP - 0.21);
 
   // Platter, and the shadow it throws on the deck.
   const P = R + 0.1;
   add(new CircleGeometry(P, 120), black, -0.07, -0.16, DECK_TOP + 0.004);
   const depth = -DECK_TOP - 0.02;
-  add(drum(P, depth, 180, true).translate(0, 0, -depth / 2), shader(press, rimFragment, { uSun: { value: SUN }, uDepth: { value: depth }, uGround: { value: ground } }), 0, 0, -0.02);
+  const rim = shader(press, rimFragment, { uSun: { value: SUN }, uDepth: { value: depth }, uGround: { value: ground } });
+  add(drum(P, depth, 180, true).translate(0, 0, -depth / 2), rim, 0, 0, -0.02);
   add(new CircleGeometry(P, 180), black, 0, 0, -0.02);
   add(new RingGeometry(R + 0.03, R + 0.052, 200, 1, -3.5, 4.3), paper, 0, 0, -0.016);
 
@@ -458,6 +476,10 @@ export function makeTable(press: Press, ground: Vector3 = vec(INK.sage)): PrintT
   const toCentre = Math.atan2(-PIVOT.y, -PIVOT.x);
   return {
     group,
+    paint(behind, dark) {
+      rim.uniforms.uGround!.value = behind;
+      wood.uniforms.uLit!.value = vec(dark ? DECK_AT_NIGHT : INK.cream);
+    },
     place(radius, lifted) {
       const angle = Math.acos((ARM * ARM + REACH * REACH - radius * radius) / (2 * ARM * REACH));
       for (const { swing, tip } of swings) {

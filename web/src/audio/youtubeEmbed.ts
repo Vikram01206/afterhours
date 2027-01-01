@@ -564,6 +564,7 @@ class YouTubeEmbedController {
   loadTrack(track: UnifiedTrack, startSec = 0, plan: SwitchPlan = {}): void {
     if (this.front.trackId === track.id) return;
     const old = this.front;
+    const sounding = old.mode === 'live' && this.stateOf(old) === 1 && this.durationSec - this.currentTimeSec > 1;
     const prepared = this.spare.trackId === track.id && this.spare.mode !== 'leaving';
     const onlyPlayer = !old.player && !old.creating && (this.spare.player || this.spare.creating);
     if (prepared || onlyPlayer || (!this.oneDeck && old.mode !== 'empty')) {
@@ -577,7 +578,8 @@ class YouTubeEmbedController {
     this.startPending = false;
     this.arriveTries = 0;
     this.speed = 1;
-    this.fadeInMs = plan.crossfadeMs ?? 0;
+    // With nothing left to blend into, a slow fade-in would just be a quiet start.
+    this.fadeInMs = sounding ? (plan.crossfadeMs ?? 0) : 0;
     this.lastPlayCallMs = 0;
     this.lastKnownTimeSec = Math.max(0, startSec);
     this.lastKnownAtMs = performance.now();

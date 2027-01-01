@@ -1,6 +1,6 @@
 import { Group, LinearSRGBColorSpace, MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Mesh } from 'three';
-import { INK } from '../lib/ink';
-import { R, disposeTree, makeHand, makePress, makePrintRecord, makeTable, printLabel, solid, type PrintRecord } from '../three/print';
+import { INK, NIGHT_GROUND } from '../lib/ink';
+import { R, disposeTree, makeHand, makePress, makePrintRecord, makeTable, printLabel, readColour, solid, type PrintRecord } from '../three/print';
 
 /**
  * The home page story, printed in four inks and told with one record:
@@ -47,6 +47,7 @@ export interface RecordScene {
   /** How much of the poster has been printed: 0 is a bare sheet, 3 is all three inks. */
   setPrinted(inks: number): void;
   setRunning(running: boolean): void;
+  setNight(night: boolean): void;
   /** Where the opening text ends, in pixels from the top. */
   setTextEnd(px: number): void;
   onFrame: ((marks: DiscMark[]) => void) | null;
@@ -102,6 +103,10 @@ export function createRecordScene(canvas: HTMLCanvasElement, opts: { still: bool
         last = performance.now();
         raf = requestAnimationFrame(loop);
       }
+    },
+    setNight(night) {
+      table.paint(readColour(night ? NIGHT_GROUND : INK.sage), night);
+      if (!running) render(0);
     },
     setTextEnd(px) {
       textEnd = px;

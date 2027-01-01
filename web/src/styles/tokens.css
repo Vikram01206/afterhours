@@ -11,17 +11,27 @@
  *   .paper         bare sheet, for anything you read or fill in
  *   .print-red     solid red
  *   .print-black   solid black
+ *
+ * At night the same poster is printed on dark paper: the sheet turns nearly black, cream
+ * becomes the ink, and the grounds keep their colour but go deep (see :root[data-theme]).
+ * --black and --cream never change. Use --rule for outlines and --ink for words.
  */
 @property --ground { syntax: "<color>"; inherits: true; initial-value: #93a78d; }
 
 :root {
-  --sheet: #f8dfb0;
+  color-scheme: light;
+  --cream: #f8dfb0;
+  --sheet: var(--cream);
   --red: #f4481d;
+  /* Red when it covers a whole section. */
+  --wall: var(--red);
   --black: #12130f;
 
   --field: var(--ground);
   --raised: var(--sheet);
   --line: var(--black);
+  /* Outlines around paper. */
+  --rule: var(--black);
   --accent: var(--red);
   --on-accent: var(--black);
   /* Red for words and thin lines, where the flat red would be too faint to read. */
@@ -41,6 +51,21 @@
   transition: --ground 1.2s ease;
 }
 
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --ground: #2a3429;
+  /* A whole wall of bright red is a lot in the dark, so at night it is oxblood with cream type. */
+  --wall: #84260f;
+  --sheet: #1b1c17;
+  --line: #6d6b54;
+  --rule: #6d6b54;
+  --mark: var(--cream);
+  --ink: var(--cream);
+  --ink-2: #e6d0a5;
+  --ink-3: #c6b48f;
+  --danger: #ff9272;
+}
+
 .paper {
   --field: var(--sheet);
   --raised: #efcf96;
@@ -54,10 +79,20 @@
   scrollbar-color: var(--line) transparent;
 }
 
+:root[data-theme="night"] .paper {
+  --raised: #2c2d25;
+  --line: #55543f;
+  --mark: #ff6f45;
+  --ink-2: #e6d0a5;
+  --ink-3: #c0ae8a;
+  --danger: #ff9272;
+}
+
 .print-red {
-  --field: var(--red);
+  --field: var(--wall);
   --accent: var(--black);
-  --on-accent: var(--sheet);
+  --on-accent: var(--cream);
+  --ink: var(--black);
   --ink-2: var(--black);
   --ink-3: var(--black);
   --danger: var(--black);
@@ -65,12 +100,21 @@
   color: var(--ink);
 }
 
+:root[data-theme="night"] .print-red {
+  --raised: #6a1d0a;
+  --line: #b4573b;
+  --ink: var(--cream);
+  --ink-2: #f0d5a7;
+  --ink-3: #ecc99a;
+  --danger: var(--cream);
+}
+
 .print-black {
   --field: var(--black);
   --raised: #2b2c25;
   --line: #55543f;
   --mark: var(--red);
-  --ink: var(--sheet);
+  --ink: var(--cream);
   --ink-2: #e4cda1;
   --ink-3: #c3b08a;
   --danger: #ff8a68;
@@ -82,6 +126,8 @@
   --color-field: var(--field);
   --color-sheet: var(--sheet);
   --color-black: var(--black);
+  --color-cream: var(--cream);
+  --color-rule: var(--rule);
   --color-raised: var(--raised);
   --color-line: var(--line);
   --color-accent: var(--accent);
@@ -115,7 +161,7 @@ html {
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
-  scrollbar-color: var(--black) var(--sheet);
+  scrollbar-color: var(--rule) var(--sheet);
 }
 
 html.lenis,

@@ -1,5 +1,5 @@
-import { Group, LinearSRGBColorSpace, MathUtils, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
-import { disposeTree, makePress, makePrintRecord, makeTable, printLabel } from './print';
+import { Group, LinearSRGBColorSpace, MathUtils, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { disposeTree, makePress, makePrintRecord, makeTable, printLabel, readColour } from './print';
 
 const ease = (a: number, b: number, t: number) => MathUtils.smootherstep(t, a, b);
 const mix = MathUtils.lerp;
@@ -12,17 +12,6 @@ export interface NeedleScene {
   /** Draw the moment `t` seconds in. */
   draw(t: number): void;
   dispose(): void;
-}
-
-/** Any CSS colour as red, green and blue from 0 to 1. */
-function readColour(css: string): Vector3 {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 1;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = css;
-  ctx.fillRect(0, 0, 1, 1);
-  const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-  return new Vector3(r! / 255, g! / 255, b! / 255);
 }
 
 /** The home page's turntable, with this room's song on the label. */
@@ -38,7 +27,7 @@ export function createNeedleScene(
   const press = makePress();
   const label = printLabel(opts);
   const record = makePrintRecord(press, label);
-  const table = makeTable(press, readColour(opts.ground));
+  const table = makeTable(press, readColour(opts.ground), document.documentElement.dataset.theme === 'night');
   const deck = new Group();
   deck.add(table.group, record.spin);
   scene.add(deck);

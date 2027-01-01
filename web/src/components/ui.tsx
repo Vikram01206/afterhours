@@ -272,11 +272,11 @@ export function Sheet({
 /** Flat ink pairs for people, so a row of faces looks printed too. */
 const FACES = [
   ['var(--red)', 'var(--black)'],
-  ['var(--black)', 'var(--sheet)'],
+  ['var(--black)', 'var(--cream)'],
   ['#e5ab3b', 'var(--black)'],
-  ['#3f6f73', 'var(--sheet)'],
+  ['#3f6f73', 'var(--cream)'],
   ['#eaa08c', 'var(--black)'],
-  ['var(--sheet)', 'var(--black)'],
+  ['var(--cream)', 'var(--black)'],
 ] as const;
 
 export function Avatar({ name, color, size = 36 }: { name: string; color: string; size?: number }) {
@@ -286,7 +286,7 @@ export function Avatar({ name, color, size = 36 }: { name: string; color: string
   return (
     <span
       aria-hidden="true"
-      className="inline-flex shrink-0 items-center justify-center rounded-full font-serif leading-none ring-[1.5px] ring-black"
+      className="inline-flex shrink-0 items-center justify-center rounded-full font-serif leading-none ring-[1.5px] ring-rule"
       style={{ width: size, height: size, backgroundColor: ground, color: ink, fontSize: size * 0.48 }}
     >
       {(name.trim()[0] ?? '?').toUpperCase()}

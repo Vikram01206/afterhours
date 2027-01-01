@@ -16,6 +16,7 @@ One screen-printed poster, everywhere: four flat inks (sage, cream, black, red) 
 - **The sheet** (`.paper`) carries anything you read or fill in: queue, chat, settings.
 - **Red** is for the one thing to press, the needle head and the record label. Small red words use the darker `--mark`, because the flat red is too faint to read.
 - The home page prints each section in one ink: sage, red, cream, black.
+- **At night** the same poster is on dark paper: cream becomes the ink, the grounds keep their colour but go deep, the red wall turns oxblood and the deck turns to stained wood. It follows the device until someone picks. `--black` and `--cream` never change; use `--ink` for words and `--rule` for outlines so both work.
 
 Young Serif for titles and song names, Libre Franklin for controls, Libre Caslon italic for quiet asides, Noto Serif bold for Tamil and the other Indian scripts. Shadows are solid black and fall down and to the left. No gradients, blur, glow or glass.
 

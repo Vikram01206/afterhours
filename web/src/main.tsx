@@ -3,7 +3,9 @@ import { createRoot } from 'react-dom/client';
 import './styles/tokens.css';
 import { App } from './App';
 import { pressInks } from './lib/ink';
+import { startTheme } from './lib/theme';
 
+startTheme();
 pressInks();
 
 createRoot(document.getElementById('root')!).render(

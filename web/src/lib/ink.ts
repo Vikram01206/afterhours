@@ -4,6 +4,9 @@
  */
 export const INK = { sage: '#93a78d', cream: '#f8dfb0', red: '#f4481d', black: '#12130f' } as const;
 
+/** Sage after dark. The same as --ground at night in styles/tokens.css. */
+export const NIGHT_GROUND = '#2a3429';
+
 const CREAM = '248,223,176';
 const BLACK = '18,19,15';
 

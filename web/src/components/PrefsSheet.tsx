@@ -1,14 +1,30 @@
 import { ArrowDown, ArrowUp } from '@phosphor-icons/react';
 import { GROUNDS, groundColour } from '../lib/light';
 import { SOURCE_INFO, usePrefs } from '../lib/prefs';
+import { useNight } from '../lib/theme';
 import { Button, Choice, IconButton, Sheet, Toggle } from './ui';
 
 /** Settings for this listener only. Nobody else in the room is affected. */
 export function PrefsSheet({ open, onClose, onTour }: { open: boolean; onClose: () => void; onTour?: () => void }) {
-  const { quality, setQuality, sources, toggleSource, moveSource, light, setLight, lyricScript, setLyricScript } = usePrefs();
+  const { quality, setQuality, sources, toggleSource, moveSource, light, setLight, lyricScript, setLyricScript, theme, setTheme } = usePrefs();
+  const night = useNight();
   return (
     <Sheet open={open} onClose={onClose} title="Just for you" note="These change what you hear and see, not the room.">
       <section>
+        <h3 className="font-serif mb-2 text-lg">Light or dark</h3>
+        <Choice
+          label="Light or dark"
+          value={theme}
+          onChange={setTheme}
+          options={[
+            { value: 'auto', label: 'Like my device' },
+            { value: 'day', label: 'Light' },
+            { value: 'night', label: 'Dark' },
+          ]}
+        />
+      </section>
+
+      <section className="mt-7">
         <h3 className="font-serif mb-2 text-lg">Sound quality</h3>
         <Choice
           label="Sound quality"
@@ -102,7 +118,7 @@ export function PrefsSheet({ open, onClose, onTour }: { open: boolean; onClose: 
                 title={l.name}
                 onClick={() => setLight(l.name)}
                 className={`h-14 rounded-plate transition ${light === l.name ? 'ring-3 ring-ink ring-offset-2 ring-offset-field' : 'ring-[1.5px] ring-ink'}`}
-                style={{ background: groundColour(l) }}
+                style={{ background: groundColour(l, night) }}
               />
             ))}
           </div>

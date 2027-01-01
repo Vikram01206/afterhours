@@ -20,6 +20,7 @@ import { apiUrl } from '../config';
 import { youtubeEmbed } from '../audio/youtubeEmbed';
 import { Button, Cover, IconButton, LosslessBadge, TextField, trackQuality } from '../components/ui';
 import { PrefsSheet } from '../components/PrefsSheet';
+import { ThemeButton } from '../components/ThemeButton';
 import { RoomSettingsSheet } from '../components/RoomSettingsSheet';
 import { useIsWide, useLocked } from '../lib/hooks';
 import { useRoomLight } from '../lib/light';
@@ -139,12 +140,12 @@ function Door({ code, onLeave }: { code: string; onLeave: () => void }) {
       className="worn relative flex min-h-dvh items-center justify-center overflow-hidden bg-field p-7"
     >
       <div aria-hidden="true" className="vinyl absolute -right-[22vmin] -bottom-[34vmin] h-[120vmin] w-[120vmin]">
-        <span className="absolute inset-[32%] rounded-full bg-accent ring-3 ring-sheet" />
+        <span className="absolute inset-[32%] rounded-full bg-accent ring-3 ring-cream" />
       </div>
       <span className="sheet-edge" />
       <form
         onSubmit={submit}
-        className="paper cast relative w-full max-w-md p-9 outline-[1.5px] -outline-offset-8 outline-black sm:p-12"
+        className="paper cast relative w-full max-w-md p-9 outline-[1.5px] -outline-offset-8 outline-rule sm:p-12"
       >
         {info.missing ? (
           <>
@@ -272,7 +273,7 @@ function Notices() {
           exit={{ height: 0, opacity: 0 }}
           className="relative z-20 shrink-0 overflow-hidden"
         >
-          <div className="mx-4 mb-4 paper flex min-h-13 items-center gap-3 rounded-plate border-[1.5px] border-black py-1.5 pr-1.5 pl-4 lg:mx-8">
+          <div className="mx-4 mb-4 paper flex min-h-13 items-center gap-3 rounded-plate border-[1.5px] border-rule py-1.5 pr-1.5 pl-4 lg:mx-8">
             <WarningCircle size={22} weight="fill" className="shrink-0" />
             <p className="flex-1 text-base font-medium">{text}</p>
             {blocked ? (
@@ -313,7 +314,7 @@ function Toasts({ wide }: { wide: boolean }) {
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
             onClick={() => dismiss(t.id)}
-            className={`paper pointer-events-auto max-w-sm rounded-plate border-[1.5px] border-black px-5 py-3 text-left ${
+            className={`paper pointer-events-auto max-w-sm rounded-plate border-[1.5px] border-rule px-5 py-3 text-left ${
               t.tone === 'error' ? '!border-l-8 !border-l-accent' : ''
             }`}
           >
@@ -474,6 +475,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
             {copied ? <Check size={20} weight="bold" /> : <LinkSimple size={20} weight="bold" className="max-sm:hidden" />}
             <span className="nums tracking-wider">{formatRoomCode(code)}</span>
           </Button>
+          {wide && <ThemeButton />}
           <IconButton label="Sound, sources and light" onClick={() => setShowPrefs(true)}>
             <SlidersHorizontal size={23} />
           </IconButton>
@@ -588,7 +590,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
         )}
 
         {!wide && view !== 'now' && track && (
-          <div className="paper relative z-10 flex items-center gap-1 border-t-[1.5px] border-black px-3 pt-2">
+          <div className="paper relative z-10 flex items-center gap-1 border-t-[1.5px] border-rule px-3 pt-2">
             <button type="button" onClick={() => setView('now')} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left" aria-label="Open the player">
               <Cover url={track.artworkUrl} size={44} />
               <span className="min-w-0">
@@ -615,7 +617,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
 
       {wide && (
         <aside className="paper relative flex w-[380px] shrink-0 flex-col xl:w-[430px]">
-          <div role="tablist" aria-label="Room panel" className="mx-5 mt-5 mb-4 flex gap-6 border-b-[1.5px] border-black">
+          <div role="tablist" aria-label="Room panel" className="mx-5 mt-5 mb-4 flex gap-6 border-b-[1.5px] border-rule">
             {(
               [
                 { id: 'queue', label: 'Queue', count: upcoming },

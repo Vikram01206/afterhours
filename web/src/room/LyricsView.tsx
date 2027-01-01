@@ -6,6 +6,7 @@ import { audioEngine } from '../audio/engine';
 import { youtubeEmbed } from '../audio/youtubeEmbed';
 import { useLocked } from '../lib/hooks';
 import { usePrefs } from '../lib/prefs';
+import { useNight } from '../lib/theme';
 import { langOf } from '../lib/titles';
 import { useRoomStore } from '../state/useRoomStore';
 
@@ -68,6 +69,7 @@ export function LyricsView() {
   const lineUp = useRoomStore((s) => s.lineUpLyrics);
   const clearLine = useRoomStore((s) => s.clearLyricLine);
   const locked = useLocked();
+  const night = useNight();
   const script = usePrefs((s) => s.lyricScript);
   const refetch = useRoomStore((s) => s.fetchLyricsFor);
 
@@ -149,7 +151,7 @@ export function LyricsView() {
     return () => {
       cancelled = true;
     };
-  }, [lyrics?.ttml, track?.id, track?.title, track?.artist, sendControl, lineUp, script]);
+  }, [lyrics?.ttml, track?.id, track?.title, track?.artist, sendControl, lineUp, script, night]);
 
   useEffect(() => {
     let raf = 0;
@@ -268,7 +270,9 @@ export function LyricsView() {
                     void refetch(track, pick + 1);
                   }}
                 >
-                  Wrong<span className="max-sm:hidden"> words</span>?
+                  <span>
+                    Wrong<span className="max-sm:hidden"> words</span>?
+                  </span>
                 </Button>
                 {canLineUp && (
                   <Button

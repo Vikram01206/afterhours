@@ -215,7 +215,7 @@ export function DrawPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 px-4 pb-4">
-      <div data-tour="draw" className="relative min-h-[240px] flex-1 overflow-hidden rounded-plate" style={{ backgroundColor: PAPER }}>
+      <div data-tour="draw" className="relative min-h-[240px] flex-1 overflow-hidden rounded-plate outline-[1.5px] outline-rule" style={{ backgroundColor: PAPER }}>
         <canvas
           ref={canvasRef}
           aria-label="Shared drawing"
@@ -226,7 +226,7 @@ export function DrawPanel() {
           className={`h-full w-full ${doodleLocked ? 'cursor-not-allowed' : 'cursor-crosshair touch-none'}`}
         />
         {doodles.length === 0 && floatingDoodles.length === 0 && (
-          <p className="pointer-events-none absolute inset-0 flex items-center justify-center font-serif px-8 text-center text-xl text-balance text-sheet/75">
+          <p className="pointer-events-none absolute inset-0 flex items-center justify-center font-serif px-8 text-center text-xl text-balance text-cream/75">
             {doodleLocked ? 'The host has locked the drawing.' : 'Draw here. Everyone sees it as you go.'}
           </p>
         )}

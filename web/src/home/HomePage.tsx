@@ -7,6 +7,7 @@ import { Button, Choice, IconButton, Sheet, TextField, Toggle } from '../compone
 import { RoomSettingsSheet, settingsTargetFrom, type RoomSettingsTarget } from '../components/RoomSettingsSheet';
 import { PrefsSheet } from '../components/PrefsSheet';
 import { CodeInput } from '../components/CodeInput';
+import { ThemeButton } from '../components/ThemeButton';
 import { Crate } from './Crate';
 import { Journey } from './Journey';
 import { gsap, reducedMotion, scrollToEl, startSmoothScroll } from '../lib/smooth';
@@ -132,6 +133,7 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
           Afterhours
         </a>
         <div className="flex items-center gap-1">
+          <ThemeButton />
           <IconButton label="Sound and sources" onClick={() => setShowPrefs(true)}>
             <GearSix size={24} />
           </IconButton>

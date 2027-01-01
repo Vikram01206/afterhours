@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiUrl } from '../config';
 import { usePrefs } from './prefs';
+import { useNight } from './theme';
 
 /** One background ink, in OKLCH. */
 export interface Ground {
@@ -29,7 +30,9 @@ export const SAGE = GROUNDS[3]!;
 /** For black and white covers. */
 export const NEWSPRINT: Ground = { name: 'Newsprint', light: 0.79, chroma: 0.014, hue: 90 };
 
-export const groundColour = ({ light, chroma, hue }: Ground): string => `oklch(${light} ${chroma} ${hue})`;
+/** At night the same ink is printed deep enough for cream type, a little brighter for the yellows, which go muddy. */
+export const groundColour = ({ light, chroma, hue }: Ground, night = false): string =>
+  night ? `oklch(${(0.315 + (light - 0.69) * 0.25).toFixed(3)} ${(chroma * 0.72).toFixed(3)} ${hue})` : `oklch(${light} ${chroma} ${hue})`;
 
 const BINS = 24;
 const SIDE = 32;
@@ -118,6 +121,7 @@ async function groundFromCover(url: string): Promise<Ground> {
 /** Print the whole page on a colour that suits a cover, or on the one this listener picked. */
 export function useRoomLight(artworkUrl: string | null | undefined): void {
   const picked = usePrefs((s) => s.light);
+  const night = useNight();
   const [fromArt, setFromArt] = useState<Ground>(SAGE);
   useEffect(() => {
     let live = true;
@@ -129,7 +133,7 @@ export function useRoomLight(artworkUrl: string | null | undefined): void {
   }, [artworkUrl]);
   useEffect(() => {
     const ground = (picked !== 'song' && GROUNDS.find((g) => g.name === picked)) || fromArt;
-    document.documentElement.style.setProperty('--ground', groundColour(ground));
-  }, [fromArt, picked]);
+    document.documentElement.style.setProperty('--ground', groundColour(ground, night));
+  }, [fromArt, picked, night]);
   useEffect(() => () => void document.documentElement.style.removeProperty('--ground'), []);
 }

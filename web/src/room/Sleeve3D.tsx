@@ -31,10 +31,10 @@ export function Sleeve3D({ track, playing }: { track: UnifiedTrack | null; playi
             style={{ z: -2 }}
           >
             <div className="vinyl relative h-full w-full">
-              <span className="spin absolute inset-[32%] overflow-hidden rounded-full bg-accent ring-2 ring-sheet" data-paused={!playing}>
+              <span className="spin absolute inset-[32%] overflow-hidden rounded-full bg-accent ring-2 ring-cream" data-paused={!playing}>
                 {track?.artworkUrl && <Cover url={track.artworkUrl} className="h-full w-full !rounded-full" />}
               </span>
-              <span className="absolute top-1/2 left-1/2 h-[3%] w-[3%] -translate-1/2 rounded-full bg-sheet ring-[3px] ring-black" />
+              <span className="absolute top-1/2 left-1/2 h-[3%] w-[3%] -translate-1/2 rounded-full bg-cream ring-[3px] ring-black" />
             </div>
           </motion.div>
 
@@ -57,7 +57,7 @@ export function Sleeve3D({ track, playing }: { track: UnifiedTrack | null; playi
             {track ? (
               <Cover url={track.artworkUrl} className="h-full w-full !rounded-none" />
             ) : (
-              <span className="paper display flex h-full w-full items-center justify-center p-[14%] text-center text-[clamp(1.6rem,2.8vw,2.6rem)] outline-[1.5px] -outline-offset-12 outline-black">
+              <span className="paper display flex h-full w-full items-center justify-center p-[14%] text-center text-[clamp(1.6rem,2.8vw,2.6rem)] outline-[1.5px] -outline-offset-12 outline-rule">
                 Put something on
               </span>
             )}

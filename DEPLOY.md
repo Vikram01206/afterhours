@@ -5,10 +5,12 @@ The website talks to the server by a shared protocol. Put the new server up firs
 
 People in a room during a server deploy are put back by themselves and the song carries on.
 
+**Railway is not connected to GitHub.** Pushing to `main` updates the website on Vercel and nothing else. The server changes only when it is deployed from the command line, or after connecting the repo in Railway under afterhours-server, Settings, Source. Until then the new site runs on the old server: everything old works, and the newer buttons stay hidden.
+
 ## Keep the data
 Rooms, chat and uploaded songs live in the server's data folder. **On Railway that folder is wiped on every deploy unless a volume is mounted at `/data`** and `AFTERHOURS_DATA_DIR=/data` is set. Uploads can go to Cloudflare R2 instead (see `server/src/storage/adapter.ts`).
 
-Rooms started without an account are cleared a day after the last visit, files included. Rooms started while signed in stay until they are deleted.
+A room is cleared a month after the last visit, files included. Rooms from when there were accounts stay until they are deleted.
 
 Because **Vercel Serverless** does not keep persistent WebSockets (`ws`) or local disk files, the cleanest zero-compromise deployment splits:
 

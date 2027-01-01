@@ -78,7 +78,7 @@ export function PocketMode({ onClose }: { onClose: () => void }) {
       onPointerUp={stop}
       onPointerCancel={stop}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed inset-0 z-[90] flex touch-none flex-col items-center justify-center bg-[#000] px-10 text-center text-sheet outline-none select-none"
+      className="fixed inset-0 z-[90] flex touch-none flex-col items-center justify-center bg-[#000] px-10 text-center text-cream outline-none select-none"
     >
       <div className="transition duration-1000" style={{ opacity: dim ? 0.16 : 0.75, transform: `translateY(${(shift - 2) * 22}px)` }}>
         <p className="nums text-6xl font-semibold">{time}</p>
@@ -88,7 +88,7 @@ export function PocketMode({ onClose }: { onClose: () => void }) {
           </p>
         )}
         <p className="mt-10 text-base">Hold anywhere to come back</p>
-        <span className="mx-auto mt-4 block h-1 w-40 overflow-hidden bg-sheet/20">
+        <span className="mx-auto mt-4 block h-1 w-40 overflow-hidden bg-cream/20">
           <span
             className="block h-full origin-left bg-accent"
             style={{ transform: `scaleX(${holding ? 1 : 0})`, transition: holding ? `transform ${HOLD_MS}ms linear` : 'transform 150ms' }}

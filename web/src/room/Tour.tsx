@@ -219,7 +219,7 @@ export function Tour({ onGo, onClose }: { onGo: (place: Place) => void; onClose:
         initial={{ opacity: 0 }}
         animate={spot ? { opacity: 1, left: spot.x, top: spot.y } : { opacity: 0 }}
         transition={move}
-        className="paper absolute w-[min(21.5rem,calc(100vw-28px))] rounded-plate border-[1.5px] border-black p-5"
+        className="paper absolute w-[min(21.5rem,calc(100vw-28px))] rounded-plate border-[1.5px] border-rule p-5"
       >
         <p className="nums text-sm text-ink-3">
           {at + 1} of {STEPS.length}

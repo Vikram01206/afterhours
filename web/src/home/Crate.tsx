@@ -3,21 +3,22 @@ import { ArrowLeft, ArrowRight, LockSimple, PencilSimple, Plus, Trash } from '@p
 import type { RoomSummary } from '@afterhours/shared';
 import { Avatar, Button, CoverImage, IconButton } from '../components/ui';
 import { GROUNDS, groundColour } from '../lib/light';
+import { useNight } from '../lib/theme';
 import { gsap, reducedMotion } from '../lib/smooth';
 import { langOf, splitTitle } from '../lib/titles';
 
-function groundFor(code: string) {
+function groundFor(code: string, night: boolean) {
   let h = 0;
   for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return groundColour(GROUNDS[h % GROUNDS.length]!);
+  return groundColour(GROUNDS[h % GROUNDS.length]!, night);
 }
 
 /** Every room has a small poster of its own. The cover of what is playing goes over it. */
 function Sleeve({ room }: { room: RoomSummary }) {
   return (
-    <div className="worn relative h-full w-full overflow-hidden p-[8%]" style={{ background: groundFor(room.code) }}>
+    <div className="worn relative h-full w-full overflow-hidden p-[8%]" style={{ background: groundFor(room.code, useNight()) }}>
       <span className="vinyl absolute -right-[30%] -bottom-[34%] h-[94%] w-[94%]">
-        <span className="absolute inset-[32%] flex items-center justify-center rounded-full bg-[var(--red)] ring-2 ring-sheet">
+        <span className="absolute inset-[32%] flex items-center justify-center rounded-full bg-[var(--red)] ring-2 ring-cream">
           <span className="h-[9%] w-[9%] rounded-full bg-black" />
         </span>
       </span>
@@ -188,7 +189,7 @@ export function Crate({
             {r ? (
               <Sleeve room={r} />
             ) : (
-              <div className="paper flex h-full w-full flex-col items-center justify-center gap-[6%] p-[12%] text-center outline-[1.5px] -outline-offset-12 outline-black">
+              <div className="paper flex h-full w-full flex-col items-center justify-center gap-[6%] p-[12%] text-center outline-[1.5px] -outline-offset-12 outline-rule">
                 <span className="display text-[clamp(1.4rem,10cqw,2.75rem)]">A blank sleeve, yours to fill</span>
                 <Plus size={40} />
               </div>

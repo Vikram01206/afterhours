@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { gsap, ScrollTrigger, reducedMotion } from '../lib/smooth';
+import { useNight } from '../lib/theme';
 import type { RecordScene } from './recordScene';
 
 const FRIENDS = ['You', 'Your best friend', 'The one on bad wifi'];
@@ -20,6 +21,13 @@ export function Journey({ children }: { children: ReactNode }) {
   const marks = useRef<(HTMLDivElement | null)[]>([]);
   const [still] = useState(reducedMotion);
   const [noGl, setNoGl] = useState(false);
+  const night = useNight();
+  const live = useRef<{ scene: RecordScene | null; night: boolean }>({ scene: null, night });
+
+  useEffect(() => {
+    live.current.night = night;
+    live.current.scene?.setNight(night);
+  }, [night]);
 
   useEffect(() => {
     const section = root.current;
@@ -64,6 +72,8 @@ export function Journey({ children }: { children: ReactNode }) {
       if (cancelled) return;
       try {
         scene = createRecordScene(el, { still });
+        live.current.scene = scene;
+        scene.setNight(live.current.night);
       } catch {
         setNoGl(true);
         return;
@@ -113,6 +123,7 @@ export function Journey({ children }: { children: ReactNode }) {
       cancelled = true;
       cleanups.forEach((fn) => fn());
       ctx.revert();
+      live.current.scene = null;
       scene?.dispose();
     };
   }, [still]);
@@ -160,7 +171,7 @@ export function Journey({ children }: { children: ReactNode }) {
           </>
         )}
         {/* The camera falls through the red label, and the next section is that red. */}
-        <div className="curtain pointer-events-none absolute inset-0 bg-accent opacity-0" />
+        <div className="curtain pointer-events-none absolute inset-0 bg-[var(--wall)] opacity-0" />
       </div>
     </section>
   );
