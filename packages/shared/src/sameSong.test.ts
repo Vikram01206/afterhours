@@ -29,6 +29,13 @@ describe('another copy of the same song', () => {
     expect(titles(soda, soda)).toEqual([]);
   });
 
+  it('does not take the dubbed film for the original', () => {
+    const wanted = { ...t('Maya Machindra', 'A.R. Rahman, Swarnalatha', 335, 'a'), album: 'Indian (Original Motion Picture Soundtrack)' };
+    const hindi = { ...t('Maya Machindra', 'S. P. Balasubrahmanyam, Swarnalatha', 337, 'b'), album: 'Hindustani (Original Motion Picture Soundtrack)' };
+    const tamil = { ...t('Maya Machindra', 'Unknown Artist', 336, 'c'), album: 'Indian' };
+    expect(copiesOf(wanted, [hindi, tamil]).map((x) => x.id)).toEqual(['c']);
+  });
+
   it('puts the plain recording ahead of live and slowed ones', () => {
     const wanted = t('Kannaana Kanney', 'Sid Sriram', 270, 'x');
     expect(titles(wanted, t('Kannaana Kanney (Slowed)', 'Sid Sriram', 275), t('Viswasam - Kannaana Kanney Lyric | Sid Sriram', 'Sony Music South', 268))[0]).toContain('Lyric');

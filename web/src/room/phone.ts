@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { coverForCanvas } from '../lib/light';
 import { splitTitle } from '../lib/titles';
 import { audioEngine } from '../audio/engine';
@@ -105,6 +105,52 @@ export function useStayAwake(on: boolean): void {
   }, [on]);
 }
 
+/** How long a phone is left alone before its screen goes dark. */
+const PUT_DOWN_MS = 60_000;
+
+/**
+ * Locking the phone would stop a YouTube song, so the screen goes black by itself instead,
+ * once the phone has been put down. Nobody should have to remember a button for that.
+ */
+export function useGoDark(on: boolean, goDark: () => void): void {
+  const act = useRef(goDark);
+  act.current = goDark;
+  useEffect(() => {
+    if (!on) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const again = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        // Something is open, or half written. Leave them to it and look again later.
+        const busy = document.hidden || document.querySelector('[role="dialog"]') || document.activeElement?.matches('input, textarea');
+        if (busy) again();
+        else act.current();
+      }, PUT_DOWN_MS);
+    };
+    again();
+    const touched = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
+    for (const e of touched) window.addEventListener(e, again, { passive: true });
+    document.addEventListener('visibilitychange', again);
+    return () => {
+      clearTimeout(timer);
+      for (const e of touched) window.removeEventListener(e, again);
+      document.removeEventListener('visibilitychange', again);
+    };
+  }, [on]);
+}
+
+/** True once `waiting` has gone on for this long. */
+export function useOutlasted(waiting: boolean, ms: number): boolean {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    setOver(false);
+    if (!waiting) return;
+    const t = setTimeout(() => setOver(true), ms);
+    return () => clearTimeout(t);
+  }, [waiting, ms]);
+  return over;
+}
+
 /** Back from a locked screen: pick the song up where the room is, and say why it stopped. */
 export function useComeBack(): void {
   const told = useRef(false);
@@ -123,7 +169,7 @@ export function useComeBack(): void {
       const youtube = s.playback.track?.source === 'youtube' && s.youtubeMode === 'embed';
       if (youtube && away > 4000 && !told.current && isTouchPhone()) {
         told.current = true;
-        s.pushToast({ title: 'YouTube stops when your screen is off', subtitle: 'Tap Pocket to keep it playing' });
+        s.pushToast({ title: 'YouTube stops when the phone is locked', subtitle: 'Just put it down. It goes dark and plays on' });
       }
     };
     document.addEventListener('visibilitychange', onChange);

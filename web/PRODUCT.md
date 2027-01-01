@@ -35,8 +35,8 @@ Young Serif for titles and song names, Libre Franklin for controls, Libre Caslon
 - No accounts. A name and six digits is all it takes, and a room keeps for a month after the last visit.
 - A song its owner only allows on YouTube is swapped for another copy of the same recording, for everyone, without asking anyone. Usually that is the artist's own upload. With no copy it is skipped, and the room is told why.
 - Words that do not fit are fixed by the people listening: tap the line being sung, and it is right for the whole room and the next one.
-- The tour is five short steps, shown once, and Skip is always there.
-- With the screen off, our own audio plays on with lock-screen buttons, and pausing there is only for you. YouTube stops its player, so YouTube songs keep the screen awake and offer pocket mode: a black screen that is still on.
+- The tour is five short steps, six on a phone, shown once, and Skip is always there.
+- With the screen off, our own audio plays on with lock-screen buttons, and pausing there is only for you. YouTube stops its player, so YouTube songs keep the screen awake, and a phone that has been put down for a minute goes black by itself and plays on. Lyrics, chat and drawing stay lit. Pocket does it at once, and holding the screen brings the room back.
 - The emoji button in chat is for computers. Phones have emoji on the keyboard.
 - Lyrics are for the right song or not shown. Tamil songs use Tamil script first, with English letters under it.
 - Quality labels say what a file really is.

@@ -34,6 +34,7 @@ import { audioEngine, type SyncTelemetry } from '../audio/engine';
 import { youtubeEmbed, type SwitchPlan } from '../audio/youtubeEmbed';
 import { ambientBed, type AmbientMode } from '../audio/ambient';
 import { apiUrl, wsUrl } from '../config';
+import { keepLine, keptLine } from '../lib/lyricLines';
 import { usePrefs } from '../lib/prefs';
 
 function isEmbedTrack(track: UnifiedTrack | null | undefined, youtubeMode: 'stream' | 'embed'): boolean {
@@ -152,8 +153,10 @@ export interface RoomStoreState {
   lyrics: LyricsPayload | null;
   lyricsLoading: boolean;
   lyricOffsetSec: number;
-  /** How the room lined these words up with this recording. Null when the server cannot keep it. */
+  /** How these words were lined up with this recording. Null while there are no words. */
   lyricAnchors: LyricAnchor[] | null;
+  /** Whether lining them up does it for the whole room. An older server cannot, so then it is only for you. */
+  lyricsShared: boolean;
   /** Say that this line is being sung at this moment of the song. It moves the words for everyone. */
   lineUpLyrics: (songMs: number, lyricMs: number) => void;
   clearLyricLine: () => void;
@@ -474,6 +477,14 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     const queued = state.queue.items[state.queue.index + 1];
     if (queued || !state.autoplayEnabled) return queued ?? null;
     return state.picks.find((p) => !state.queue.items.some((t) => t.id === p.id)) ?? null;
+  }
+
+  function setLine(anchors: LyricAnchor[]): void {
+    const { lyrics, lyricsShared, playback } = get();
+    if (!lyrics || !playback.track) return;
+    set({ lyricAnchors: anchors, lyricOffsetSec: 0 });
+    if (lyricsShared) sendFrame({ type: 'lyric.line', trackId: playback.track.id, sourceId: lyrics.sourceId, anchors });
+    else keepLine(playback.track.id, lyrics.sourceId, anchors);
   }
 
   function alignAudioWithRoom(): void {
@@ -1163,20 +1174,14 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     lyricOffsetSec: 0,
     setLyricOffsetSec: (sec) => set({ lyricOffsetSec: sec }),
     lyricAnchors: null,
+    lyricsShared: false,
     lineUpLyrics: (songMs, lyricMs) => {
-      const { lyrics, lyricAnchors, playback } = get();
-      if (!lyrics || !lyricAnchors || !playback.track) return;
+      const { lyrics, lyricAnchors } = get();
+      if (!lyrics || !lyricAnchors) return;
       const at = { songMs: Math.max(0, Math.round(songMs)), lyricMs: Math.max(0, Math.round(lyricMs)) };
-      const anchors = addAnchor(lyricAnchors, at, Boolean(lyrics.guessed));
-      set({ lyricAnchors: anchors, lyricOffsetSec: 0 });
-      sendFrame({ type: 'lyric.line', trackId: playback.track.id, sourceId: lyrics.sourceId, anchors });
+      setLine(addAnchor(lyricAnchors, at, Boolean(lyrics.guessed)));
     },
-    clearLyricLine: () => {
-      const { lyrics, playback } = get();
-      if (!lyrics || !playback.track) return;
-      set({ lyricAnchors: [], lyricOffsetSec: 0 });
-      sendFrame({ type: 'lyric.line', trackId: playback.track.id, sourceId: lyrics.sourceId, anchors: [] });
-    },
+    clearLyricLine: () => setLine([]),
 
     picks: [],
     picksLoading: false,
@@ -1591,7 +1596,12 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         if (!res.ok) throw new Error('Lyrics unavailable');
         const payload = (await res.json()) as LyricsPayload;
         if (get().playback.track?.id === track.id) {
-          set({ lyrics: payload, lyricAnchors: payload.anchors ?? null, lyricsLoading: false });
+          set({
+            lyrics: payload,
+            lyricAnchors: payload.ttml ? (payload.anchors ?? keptLine(track.id, payload.sourceId)) : null,
+            lyricsShared: payload.anchors !== undefined,
+            lyricsLoading: false,
+          });
         }
       } catch {
         if (get().playback.track?.id === track.id) {

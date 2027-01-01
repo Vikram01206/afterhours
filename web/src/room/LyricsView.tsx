@@ -68,6 +68,7 @@ export function LyricsView() {
   const anchors = useRoomStore((s) => s.lyricAnchors);
   const lineUp = useRoomStore((s) => s.lineUpLyrics);
   const clearLine = useRoomStore((s) => s.clearLyricLine);
+  const shared = useRoomStore((s) => s.lyricsShared);
   const locked = useLocked();
   const night = useNight();
   const script = usePrefs((s) => s.lyricScript);
@@ -130,12 +131,13 @@ export function LyricsView() {
       node.addEventListener('line-click', (ev: Event) => {
         const d = (ev as CustomEvent<{ timestamp?: number; time?: number }>).detail;
         const at = d?.timestamp ?? d?.time;
-        if (typeof at !== 'number' || live.current.locked) return;
+        if (typeof at !== 'number') return;
         if (live.current.lining) {
           lineUp(nowSec() * 1000 - TAP_LATE_MS, at);
           setTaps((n) => n + 1);
           return;
         }
+        if (live.current.locked) return;
         const songMs = songTimeAt(at - live.current.offset * 1000, live.current.anchors ?? NO_ANCHORS);
         sendControl({ action: 'seek', positionMs: Math.max(0, Math.round(songMs)) });
       });
@@ -164,7 +166,7 @@ export function LyricsView() {
   }, [isPlaying, offset, anchors, lyrics?.ttml]);
 
   const timed = Boolean(lyrics?.synced || lyrics?.guessed);
-  const canLineUp = timed && anchors !== null && !locked;
+  const canLineUp = timed && anchors !== null && !(shared && locked);
   const lined = (anchors?.length ?? 0) > 0;
   // Nobody knows if these fit this recording, so say so and offer the fix.
   const unsure = canLineUp && !lined && Boolean(lyrics?.guessed || lyrics?.otherCut);
@@ -212,7 +214,7 @@ export function LyricsView() {
                     : `${taps} lined up. More taps make it better.`
                   : taps === 0
                     ? 'Tap the line you hear right now.'
-                    : 'Lined up for everyone. Tap again if it is still off.'}
+                    : `Lined up ${shared ? 'for everyone' : 'for you'}. Tap again if it is still off.`}
               </p>
               {lined && (
                 <Button

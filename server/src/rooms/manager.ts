@@ -976,6 +976,11 @@ export class RoomManager {
     if (track.source !== 'youtube' || (!certain && !room.brokenIds.has(track.id) && (await this.providers.canPlayHere(track)))) return;
     room.brokenIds.add(track.id);
     const copy = await this.providers.anotherCopy(track, room.brokenIds).catch(() => null);
+    // Only a listener's own player can say for sure. Without a copy, let it try.
+    if (!copy && !certain) {
+      room.brokenIds.delete(track.id);
+      return;
+    }
     const isOn = () => room.playback.track?.id === track.id;
     const inQueue = room.queue.items.some((t) => t.id === track.id);
     if (!inQueue && !isOn()) return;

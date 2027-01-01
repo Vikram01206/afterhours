@@ -24,6 +24,9 @@ interface Prefs {
   setLight: (light: LightMode) => void;
   theme: 'auto' | 'day' | 'night';
   setTheme: (theme: 'auto' | 'day' | 'night') => void;
+  /** On a phone: turn the screen black by itself during YouTube songs, which stop if it locks. */
+  goDark: boolean;
+  setGoDark: (on: boolean) => void;
   lyricScript: LyricScript;
   setLyricScript: (script: LyricScript) => void;
 }
@@ -57,6 +60,8 @@ export const usePrefs = create<Prefs>()(
       setLight: (light) => set({ light }),
       theme: 'auto',
       setTheme: (theme) => set({ theme }),
+      goDark: true,
+      setGoDark: (goDark) => set({ goDark }),
       lyricScript: 'both',
       setLyricScript: (lyricScript) => set({ lyricScript }),
     }),

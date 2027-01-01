@@ -77,6 +77,17 @@ export function rankSearch(query: string, lists: readonly UnifiedTrack[][], pref
   return [...best.values()];
 }
 
+/** The website people listen on. */
+const SITE = (process.env.ALLOWED_ORIGINS?.split(',')[0] || process.env.PUBLIC_ORIGIN || 'http://localhost:5173').trim().replace(/\/$/, '');
+
+/** Whether YouTube's embed page says this video may not be played on other sites. */
+export function refusedInEmbed(html: string): boolean {
+  const at = html.indexOf('previewPlayabilityStatus');
+  if (at < 0) return false;
+  const said = html.slice(at, at + 900).replace(/\\/g, '');
+  return /"status":"(?:UNPLAYABLE|ERROR)"/.test(said) && !/country|region/i.test(said);
+}
+
 export class ProviderRegistry {
   readonly audius = new AudiusProvider();
   readonly archive = new ArchiveProvider();
@@ -251,8 +262,9 @@ export class ProviderRegistry {
   }
 
   /**
-   * Some owners only let a video play on YouTube itself. YouTube says so when asked for the
-   * video's embed details. Any other trouble counts as fine, because the player finds out anyway.
+   * Some owners only let a video play on YouTube itself, and YouTube's embed page says so
+   * before anyone presses play. Any other trouble counts as fine, because the player finds out
+   * anyway: not being allowed here in the server's own country says nothing about the listeners'.
    */
   async canPlayHere(track: UnifiedTrack): Promise<boolean> {
     if (track.source !== 'youtube' || INCLUDE_YOUTUBE_SEARCH) return true;
@@ -262,11 +274,12 @@ export class ProviderRegistry {
     if (known && known.untilMs > Date.now()) return known.ok;
     let ok = true;
     try {
-      const url = new URL('https://www.youtube.com/oembed');
-      url.searchParams.set('format', 'json');
-      url.searchParams.set('url', `https://www.youtube.com/watch?v=${id}`);
-      const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
-      ok = ![401, 403, 404].includes(res.status);
+      const res = await fetch(`https://www.youtube.com/embed/${encodeURIComponent(id)}`, {
+        // The page answers for the site that would show it, so say which one that is.
+        headers: { Referer: `${SITE}/`, 'Accept-Language': 'en' },
+        signal: AbortSignal.timeout(3000),
+      });
+      ok = !refusedInEmbed(await res.text());
       if (this.embeddable.size > 1000) this.embeddable.clear();
       this.embeddable.set(id, { ok, untilMs: Date.now() + 6 * 60 * 60_000 });
     } catch {

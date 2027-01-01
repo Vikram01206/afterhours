@@ -34,7 +34,7 @@ import { NeedleDrop } from './NeedleDrop';
 import { Tour, tourSeen } from './Tour';
 import { People } from './People';
 import { PocketButton, PocketMode } from './PocketMode';
-import { isTouchPhone, useComeBack, useLockScreen, useStayAwake, useStopsWithScreen } from './phone';
+import { isTouchPhone, useComeBack, useGoDark, useLockScreen, useOutlasted, useStayAwake, useStopsWithScreen } from './phone';
 import { QueuePanel, useUploads } from './QueuePanel';
 import { Sleeve3D } from './Sleeve3D';
 import { AmbientButton, LyricsButton, PlayButton, Reactions, Scrubber, SkipButtons, Volume } from './Transport';
@@ -355,7 +355,9 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
   const [showPrefs, setShowPrefs] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const [pocket, setPocket] = useState(false);
+  /** The black screen: 'tapped' by the button, or 'left' when the phone was put down. */
+  const [pocket, setPocket] = useState<'tapped' | 'left' | null>(null);
+  const wantsDark = usePrefs((s) => s.goDark);
   const [touring, setTouring] = useState(() => !tourSeen());
   const stopsWithScreen = useStopsWithScreen();
   const embed = useRef<HTMLDivElement | null>(null);
@@ -365,7 +367,14 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
   useRoomLight(track?.artworkUrl);
   useLockScreen();
   useComeBack();
-  useStayAwake(pocket || (playing && stopsWithScreen && isTouchPhone()));
+  // Once the music has been over for a while, let the phone go to sleep like any other time.
+  const finished = useOutlasted(Boolean(pocket) && !playing, 5 * 60_000);
+  useStayAwake(pocket ? !finished : playing && stopsWithScreen && isTouchPhone());
+  // Not while someone may be reading: lyrics, chat and the drawing stay lit.
+  useGoDark(
+    wantsDark && isTouchPhone() && playing && stopsWithScreen && !pocket && !touring && !arriving && !wide && (view === 'now' || view === 'queue'),
+    () => setPocket('left'),
+  );
 
   useEffect(() => {
     youtubeEmbed.attachContainer(embed.current);
@@ -563,8 +572,8 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
               <div className="pt-4">
                 <Scrubber />
               </div>
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center pt-1">
-                <span>{stopsWithScreen && playing && <PocketButton onClick={() => setPocket(true)} />}</span>
+              <div data-tour="play" className="grid grid-cols-[1fr_auto_1fr] items-center pt-1">
+                <span>{stopsWithScreen && playing && <PocketButton onClick={() => setPocket('tapped')} />}</span>
                 <SkipButtons size={60}>
                   <PlayButton size={72} />
                 </SkipButtons>
@@ -659,7 +668,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
           onClose={() => setTouring(false)}
         />
       )}
-      {pocket && <PocketMode onClose={() => setPocket(false)} />}
+      {pocket && <PocketMode byItself={pocket === 'left'} onClose={() => setPocket(null)} />}
       <Toasts wide={wide} />
       {dropping && (
         <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center print-red p-8 text-center">

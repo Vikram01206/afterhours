@@ -137,9 +137,12 @@ describe('songs that only play on YouTube itself', () => {
     rooms.dispose();
   });
 
-  it('skips it when there is no other copy', async () => {
+  it('skips it when there is no other copy, but only once a player says so', async () => {
     const { rooms, socket } = await setup(async () => null);
     socket.say({ type: 'control', action: 'queueAdd', tracks: [song('a'), song('b')] });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(socket.last!.track!.id).toBe('yt:a');
+    socket.say({ type: 'track.broken', trackId: 'yt:a' });
     await vi.waitFor(() => expect(socket.last!.track!.id).toBe('yt:b'));
     rooms.dispose();
   });

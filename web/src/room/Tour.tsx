@@ -25,6 +25,7 @@ interface Step {
   title: string;
   text: string;
   picture?: () => React.ReactNode;
+  phoneOnly?: boolean;
 }
 
 const STEPS: Step[] = [
@@ -33,6 +34,13 @@ const STEPS: Step[] = [
     targets: ['code'],
     title: 'This is your room',
     text: 'Send this code or link. Whoever opens it hears the same song, at the same second.',
+  },
+  {
+    place: 'now',
+    targets: ['pocket', 'play'],
+    title: "Don't lock your phone",
+    text: 'YouTube stops when it locks. Just put it down: after a minute the screen goes black and the song plays on. Hold the screen to come back.',
+    phoneOnly: true,
   },
   {
     place: 'queue',
@@ -148,8 +156,9 @@ export function Tour({ onGo, onClose }: { onGo: (place: Place) => void; onClose:
   const [box, setBox] = useState<Box | null>(null);
   const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
   const card = useRef<HTMLDivElement | null>(null);
-  const step = STEPS[at]!;
-  const last = at === STEPS.length - 1;
+  const [steps] = useState(() => STEPS.filter((s) => !s.phoneOnly || window.matchMedia('(pointer: coarse)').matches));
+  const step = steps[at]!;
+  const last = at === steps.length - 1;
 
   const finish = useCallback(() => {
     try {
@@ -222,7 +231,7 @@ export function Tour({ onGo, onClose }: { onGo: (place: Place) => void; onClose:
         className="paper absolute w-[min(21.5rem,calc(100vw-28px))] rounded-plate border-[1.5px] border-rule p-5"
       >
         <p className="nums text-sm text-ink-3">
-          {at + 1} of {STEPS.length}
+          {at + 1} of {steps.length}
         </p>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={at} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.14 }}>

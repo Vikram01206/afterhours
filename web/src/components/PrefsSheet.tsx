@@ -6,7 +6,7 @@ import { Button, Choice, IconButton, Sheet, Toggle } from './ui';
 
 /** Settings for this listener only. Nobody else in the room is affected. */
 export function PrefsSheet({ open, onClose, onTour }: { open: boolean; onClose: () => void; onTour?: () => void }) {
-  const { quality, setQuality, sources, toggleSource, moveSource, light, setLight, lyricScript, setLyricScript, theme, setTheme } = usePrefs();
+  const { quality, setQuality, sources, toggleSource, moveSource, light, setLight, lyricScript, setLyricScript, theme, setTheme, goDark, setGoDark } = usePrefs();
   const night = useNight();
   return (
     <Sheet open={open} onClose={onClose} title="Just for you" note="These change what you hear and see, not the room.">
@@ -22,6 +22,16 @@ export function PrefsSheet({ open, onClose, onTour }: { open: boolean; onClose: 
             { value: 'night', label: 'Dark' },
           ]}
         />
+        {window.matchMedia('(pointer: coarse)').matches && (
+          <div className="mt-2">
+            <Toggle
+              label="Black screen when I put it down"
+              note="YouTube stops if the phone locks. This keeps it playing instead"
+              checked={goDark}
+              onChange={setGoDark}
+            />
+          </div>
+        )}
       </section>
 
       <section className="mt-7">

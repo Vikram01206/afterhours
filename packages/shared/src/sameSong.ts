@@ -21,13 +21,18 @@ const versions = (title: string) => new Set((title.match(VERSIONS) ?? []).map((v
 
 const MAX_GAP_SEC = 15;
 
+type Named = Pick<UnifiedTrack, 'id' | 'title' | 'artist' | 'album' | 'durationSec'>;
+
 /**
  * How sure we are that one track is another copy of the same recording, or 0 when it is not.
  * Ordinary uploads put everything in the title ("Soda Pop | Funny Indian Remix | Vindaloo Singh"),
  * so the song's own name has to be in there, along with the artist or the exact length.
  */
-export function copyScore(wanted: Pick<UnifiedTrack, 'id' | 'title' | 'artist' | 'durationSec'>, other: Pick<UnifiedTrack, 'id' | 'title' | 'artist' | 'durationSec'>): number {
+export function copyScore(wanted: Named, other: Named): number {
   if (wanted.id === other.id) return 0;
+  // A film dubbed into another language has the same songs at the same length, on another album.
+  const [from, on] = [coreTitle(wanted.album ?? ''), coreTitle(other.album ?? '')];
+  if (from.length > 0 && on.length > 0 && !from.some((w) => on.includes(w))) return 0;
   const name = coreTitle(wanted.title);
   const there = new Set([...clean(other.title)]);
   if (name.length === 0 || !name.every((w) => there.has(w))) return 0;
