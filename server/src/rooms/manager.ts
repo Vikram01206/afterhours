@@ -51,6 +51,8 @@ interface MemberSession {
   lastDoodleAtMs: number;
   lastChatAtMs: number;
   lastReactionAtMs: number;
+  /** The next song, once this person's browser has it loaded. */
+  preparedTrackId: string | null;
 }
 
 interface LiveRoom {
@@ -458,6 +460,7 @@ export class RoomManager {
     if (typeof patch.autoplayEnabled === 'boolean') room.autoplayEnabled = patch.autoplayEnabled;
     if (typeof patch.crossfadeSec === 'number' && [0, 3, 6, 9, 12].includes(patch.crossfadeSec)) {
       room.crossfadeSec = patch.crossfadeSec;
+      this.schedulePlaybackTimers(room);
     }
     if (typeof patch.maxMembers === 'number') {
       room.maxMembers = Math.min(50, Math.max(2, Math.round(patch.maxMembers)));
@@ -597,6 +600,7 @@ export class RoomManager {
       lastDoodleAtMs: 0,
       lastChatAtMs: 0,
       lastReactionAtMs: 0,
+      preparedTrackId: null,
     });
     room.tokens.set(token, memberId);
     room.lastActiveAtMs = now;
@@ -648,6 +652,7 @@ export class RoomManager {
       lastDoodleAtMs: 0,
       lastChatAtMs: 0,
       lastReactionAtMs: 0,
+      preparedTrackId: null,
     };
     room.members.set(saved.memberId, session);
     room.tokens.set(token, saved.memberId);
@@ -660,6 +665,7 @@ export class RoomManager {
       session.socket.close(1000, 'replaced');
     }
     session.socket = socket;
+    session.preparedTrackId = null;
     session.member.connected = true;
     session.member.lastSeenMs = now;
     if (!this.hostMemberId(room)) {
@@ -813,7 +819,7 @@ export class RoomManager {
           queueIndex: room.queue.index,
           isPlaying: Boolean(replacement && room.playback.isPlaying),
           positionMs: 0,
-          anchorMs: replacement && room.playback.isPlaying ? now + SYNC_CONSTANTS.PLAY_LEAD_MS : 0,
+          anchorMs: replacement && room.playback.isPlaying ? now + this.switchLeadMs(room, replacement) : 0,
           effectivePositionMs: 0,
           updatedBy: by,
           updatedAtMs: now,
@@ -883,7 +889,8 @@ export class RoomManager {
     const now = Date.now();
     const posMs = effectivePositionAt(room.playback, now);
     const totalMs = track.durationSec * 1000;
-    const remainingMs = Math.max(0, totalMs - posMs);
+    // A song that is about to start still has all of itself to play after that wait.
+    const remainingMs = Math.max(0, totalMs - posMs) + Math.max(0, room.playback.anchorMs - now);
 
     // Lock Up Next Ballot winner 20s before current track ends
     const lockDelayMs = Math.max(0, remainingMs - SYNC_CONSTANTS.BALLOT_LOCK_LEAD_MS);
@@ -894,12 +901,23 @@ export class RoomManager {
       }, lockDelayMs);
     }
 
-    // Advance track automatically when server clock reaches end
-    room.trackEndTimer = setTimeout(() => {
+    // The next song is announced a little before this one ends, so every player can load it and
+    // start it right after the last note, or over it when the room has crossfade on.
+    const overlapMs = Math.min(room.crossfadeSec * 1000, totalMs / 4);
+    const nextAtMs = now + remainingMs + (overlapMs > 0 ? -overlapMs : SYNC_CONSTANTS.SONG_GAP_MS);
+    const finish = () => {
       if (room.playback.track?.id !== track.id || !room.playback.isPlaying) return;
+      const more = room.queue.index + 1 < room.queue.items.length || room.ballot.candidates.length > 0 || room.autoplayEnabled;
+      const endMs = now + remainingMs + 600 - Date.now();
+      // Nothing comes next, so let it play to the very end.
+      if (!more && endMs > 20) {
+        room.trackEndTimer = setTimeout(finish, endMs);
+        return;
+      }
       this.signal(room, 'finished', track, null);
-      void this.advanceTrack(room, 'System');
-    }, remainingMs + 600);
+      void this.advanceTrack(room, 'System', nextAtMs);
+    };
+    room.trackEndTimer = setTimeout(finish, Math.max(0, nextAtMs - now - SYNC_CONSTANTS.SWITCH_LEAD_MS));
   }
 
   private lockBallotWinner(room: LiveRoom, by: string, silent = false): BallotCandidate | null {
@@ -937,7 +955,19 @@ export class RoomManager {
     return winner;
   }
 
-  private async advanceTrack(room: LiveRoom, by: string): Promise<void> {
+  /**
+   * How long to wait before a new song starts, so that everybody hears its first beat
+   * together. Short when all of them have it loaded already.
+   */
+  private switchLeadMs(room: LiveRoom, track: UnifiedTrack): number {
+    for (const s of room.members.values()) {
+      if (s.member.connected && s.preparedTrackId !== track.id) return SYNC_CONSTANTS.SWITCH_LEAD_MS;
+    }
+    return SYNC_CONSTANTS.SWITCH_READY_LEAD_MS;
+  }
+
+  /** startAtMs: when the song before it ends, if that is what this is waiting for. */
+  private async advanceTrack(room: LiveRoom, by: string, startAtMs = 0): Promise<void> {
     if (room.advancing) return;
     room.advancing = true;
     room.ballot.skipVoteIds = [];
@@ -958,7 +988,7 @@ export class RoomManager {
           queueIndex: nextIdx,
           isPlaying: true,
           positionMs: 0,
-          anchorMs: now + SYNC_CONSTANTS.PLAY_LEAD_MS,
+          anchorMs: Math.max(startAtMs, now + this.switchLeadMs(room, nextTrack)),
           effectivePositionMs: 0,
           updatedBy: by,
           updatedAtMs: now,
@@ -996,7 +1026,7 @@ export class RoomManager {
             queueIndex: room.queue.index,
             isPlaying: true,
             positionMs: 0,
-            anchorMs: at + SYNC_CONSTANTS.PLAY_LEAD_MS,
+            anchorMs: Math.max(startAtMs, at + this.switchLeadMs(room, track)),
             effectivePositionMs: 0,
             updatedBy: 'Autoplay',
             updatedAtMs: at,
@@ -1130,6 +1160,7 @@ export class RoomManager {
         return;
       }
       case 'report':
+        session.preparedTrackId = frame.preparedTrackId ?? null;
         return;
       case 'control': {
         if (
@@ -1495,7 +1526,7 @@ export class RoomManager {
           queueIndex: prevIdx,
           isPlaying: true,
           positionMs: 0,
-          anchorMs: now + SYNC_CONSTANTS.PLAY_LEAD_MS,
+          anchorMs: now + this.switchLeadMs(room, prevTrack),
           effectivePositionMs: 0,
           updatedBy: by,
           updatedAtMs: now,
@@ -1525,6 +1556,7 @@ export class RoomManager {
         }
         const pos = Math.max(0, Math.round(frame.positionMs ?? 0));
         const playing = frame.isPlaying ?? true;
+        const leadMs = room.playback.track?.id === clean.id ? SYNC_CONSTANTS.PLAY_LEAD_MS : this.switchLeadMs(room, clean);
         room.playback = {
           seq: room.playback.seq + 1,
           track: clean,
@@ -1532,7 +1564,7 @@ export class RoomManager {
           queueIndex: qIdx,
           isPlaying: playing,
           positionMs: pos,
-          anchorMs: playing ? now + SYNC_CONSTANTS.PLAY_LEAD_MS : now,
+          anchorMs: playing ? now + leadMs : now,
           effectivePositionMs: pos,
           updatedBy: by,
           updatedAtMs: now,
@@ -1584,7 +1616,7 @@ export class RoomManager {
             queueIndex: 0,
             isPlaying: true,
             positionMs: 0,
-            anchorMs: now + SYNC_CONSTANTS.PLAY_LEAD_MS,
+            anchorMs: now + this.switchLeadMs(room, first),
             effectivePositionMs: 0,
             updatedBy: by,
             updatedAtMs: now,
@@ -1657,6 +1689,8 @@ export class RoomManager {
       case 'setCrossfade': {
         const allowed = [0, 3, 6, 9, 12];
         room.crossfadeSec = allowed.includes(frame.seconds) ? frame.seconds : 6;
+        // The next song starts earlier or later now.
+        this.schedulePlaybackTimers(room);
         this.broadcastMembers(room);
         this.persistRoom(room);
         return;

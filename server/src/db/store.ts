@@ -88,6 +88,8 @@ export interface RoomStore {
   listLyricPins(roomCode: string, trackId?: string): LyricPin[];
   getCachedLyrics(cacheKey: string, maxAgeMs: number): LyricsPayload | null;
   setCachedLyrics(cacheKey: string, payload: LyricsPayload): void;
+  getArtistFacts(key: string, maxAgeMs: number): string | null;
+  saveArtistFacts(key: string, json: string): void;
   listExpiredRooms(cutoffMs: number): string[];
   createUser(user: AuthUser, passwordHash: string): void;
   getUserByEmail(email: string): { user: AuthUser; passwordHash: string } | null;
@@ -203,6 +205,11 @@ export class SqliteRoomStore implements RoomStore {
         FOREIGN KEY (room_code) REFERENCES rooms(code) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS artist_facts (
+        artist_key TEXT PRIMARY KEY,
+        facts_json TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS lyrics_cache (
         cache_key TEXT PRIMARY KEY,
         payload_json TEXT NOT NULL,
@@ -597,6 +604,22 @@ export class SqliteRoomStore implements RoomStore {
          ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, fetched_at_ms = excluded.fetched_at_ms`,
       )
       .run(cacheKey, JSON.stringify(payload), Date.now());
+  }
+
+  getArtistFacts(key: string, maxAgeMs: number): string | null {
+    const row = this.db.prepare('SELECT facts_json, updated_at_ms FROM artist_facts WHERE artist_key = ?').get(key) as
+      | { facts_json: string; updated_at_ms: number }
+      | undefined;
+    return row && Date.now() - Number(row.updated_at_ms) <= maxAgeMs ? row.facts_json : null;
+  }
+
+  saveArtistFacts(key: string, json: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO artist_facts (artist_key, facts_json, updated_at_ms) VALUES (?, ?, ?)
+         ON CONFLICT(artist_key) DO UPDATE SET facts_json = excluded.facts_json, updated_at_ms = excluded.updated_at_ms`,
+      )
+      .run(key, json, Date.now());
   }
 
   listExpiredRooms(cutoffMs: number): string[] {

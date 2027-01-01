@@ -1,6 +1,20 @@
 import type { RoomHistoryEntry, UnifiedTrack } from '@afterhours/shared';
+import type { SongFacts, SongFactSource } from './facts.js';
 import type { SimilarMusic } from './similar.js';
-import { artistKey, baseTitle, isNotASong, primaryArtist, similarity, songKey, titleArtist, variantsOf } from './text.js';
+import {
+  artistKey,
+  baseTitle,
+  credits,
+  isCoverAct,
+  isNotASong,
+  primaryArtist,
+  sameTitle,
+  sharesArtist,
+  similarity,
+  songKey,
+  titleArtist,
+  variantsOf,
+} from './text.js';
 
 export type SignalKind =
   | 'queued'
@@ -51,14 +65,17 @@ export interface ArtistTaste {
 export function buildTaste(signals: readonly RoomSignal[], nowMs: number): Map<string, ArtistTaste> {
   const taste = new Map<string, ArtistTaste>();
   for (const s of signals) {
-    const key = artistKey(s.artist);
-    if (!key) continue;
     const decay = Math.pow(0.5, Math.max(0, nowMs - s.atMs) / HALF_LIFE_MS);
-    const entry = taste.get(key) ?? { name: primaryArtist(s.artist), score: 0, fans: new Set<string>(), lastAtMs: 0 };
-    entry.score += WEIGHT[s.kind] * decay;
-    entry.lastAtMs = Math.max(entry.lastAtMs, s.atMs);
-    if (WEIGHT[s.kind] > 0 && s.person) entry.fans.add(s.person);
-    taste.set(key, entry);
+    // Film songs credit the composer and the singers. People follow both, the first one most.
+    for (const [i, name] of credits(s.artist).slice(0, 4).entries()) {
+      const key = artistKey(name);
+      if (!key) continue;
+      const entry = taste.get(key) ?? { name, score: 0, fans: new Set<string>(), lastAtMs: 0 };
+      entry.score += WEIGHT[s.kind] * decay * (i === 0 ? 1 : 0.5);
+      entry.lastAtMs = Math.max(entry.lastAtMs, s.atMs);
+      if (WEIGHT[s.kind] > 0 && s.person) entry.fans.add(s.person);
+      taste.set(key, entry);
+    }
   }
   return taste;
 }
@@ -121,12 +138,45 @@ export interface Candidate {
   playable: UnifiedTrack | null;
 }
 
+/** Most of what someone feels about a song comes from the one artist they know best on it. */
+function tasteFor(taste: Map<string, ArtistTaste>, artist: string): { liking: number; fans: number; known: boolean } {
+  let liking = 0;
+  let fans = 0;
+  let known = false;
+  for (const [i, name] of credits(artist).slice(0, 4).entries()) {
+    const t = taste.get(artistKey(name));
+    if (!t) continue;
+    known = true;
+    const feel = Math.tanh(t.score / 2) * (i === 0 ? 1 : 0.7);
+    if (Math.abs(feel) > Math.abs(liking)) liking = feel;
+    fans = Math.max(fans, t.fans.size);
+  }
+  return { liking, fans, known };
+}
+
 export interface RankContext {
   taste: Map<string, ArtistTaste>;
   /** Songs that must not come back: on now, queued, recent, skipped or dismissed. */
   blocked: Set<string>;
   presentCount: number;
   current: UnifiedTrack | null;
+  /** Titles that must not come back under another spelling or version. */
+  blockedSongs?: readonly { title: string; artist: string }[];
+  /** What is known about the song that is on, and about each candidate by song key. */
+  currentFacts?: SongFacts;
+  facts?: ReadonlyMap<string, SongFacts>;
+}
+
+/** How well language and era fit the song that is on. Not knowing counts for nothing either way. */
+export function fit(current: SongFacts | undefined, other: SongFacts | undefined): number {
+  if (!current || !other) return 0;
+  let score = 0;
+  if (current.language && other.language) score += current.language === other.language ? 0.1 : -0.7;
+  if (current.year && other.year) {
+    const gap = Math.abs(current.year - other.year);
+    score += gap <= 4 ? 0.1 : gap <= 9 ? 0.04 : gap <= 15 ? -0.04 : gap <= 25 ? -0.14 : -0.24;
+  }
+  return score;
 }
 
 export interface Scored extends Candidate {
@@ -140,16 +190,19 @@ export function scoreCandidates(candidates: readonly Candidate[], ctx: RankConte
   for (const c of candidates) {
     const key = songKey(c.title, c.artist);
     if (ctx.blocked.has(key) || isNotASong(c.title, c.durationSec)) continue;
+    if (ctx.blockedSongs?.some((b) => sameTitle(b.title, c.title) && (sharesArtist(b.artist, c.artist) || baseTitle(c.title).length >= 9))) continue;
 
-    const taste = ctx.taste.get(artistKey(c.artist));
-    const liking = taste ? Math.tanh(taste.score / 2) : 0;
+    const { liking, fans, known } = tasteFor(ctx.taste, c.artist);
     if (liking < -0.6) continue;
-    const agreement = taste ? Math.min(1, taste.fans.size / Math.max(1, ctx.presentCount)) : 0;
-    const freshness = taste ? 0 : 1;
+    const agreement = Math.min(1, fans / Math.max(1, ctx.presentCount));
+    const freshness = known ? 0 : 1;
 
-    let score = 0.5 * c.relevance + 0.22 * liking + 0.12 * agreement + 0.1 * c.popularity + 0.06 * freshness;
+    let score = 0.5 * c.relevance + 0.2 * liking + 0.1 * agreement + 0.06 * c.popularity + 0.04 * freshness;
+    if (ctx.current && sharesArtist(ctx.current.artist, c.artist)) score += 0.06;
+    score += fit(ctx.currentFacts, ctx.facts?.get(key));
     // A remix, live take or karaoke cut only belongs next to another one like it.
-    for (const v of variantsOf(c.title)) if (!currentVariants.has(v)) score -= v === 'remix' ? 0.12 : 0.25;
+    for (const v of variantsOf(c.title)) if (!currentVariants.has(v)) score -= v === 'remix' ? 0.2 : 0.25;
+    if (isCoverAct(c.artist) && !currentVariants.has('cover')) score -= 0.3;
 
     const previous = best.get(key);
     if (!previous || score > previous.score) {
@@ -163,10 +216,16 @@ export function scoreCandidates(candidates: readonly Candidate[], ctx: RankConte
 
 /** Order the best songs so the same artist never lands twice close together. */
 export function diversify(scored: readonly Scored[], count: number, currentArtist: string | null): Scored[] {
-  const pool = [...scored];
+  // One song often turns up twice, under two spellings or as two versions. Keep the better one.
+  const pool: Scored[] = [];
+  for (const s of scored) {
+    if (!pool.some((p) => sameTitle(p.title, s.title) && (sharesArtist(p.artist, s.artist) || baseTitle(s.title).length >= 9))) pool.push(s);
+  }
   const out: Scored[] = [];
   const perArtist = new Map<string, number>();
   let last = currentArtist ? artistKey(currentArtist) : '';
+  // In film music the composer is the sound, so the one playing now may come up a little more.
+  const own = last;
 
   while (out.length < count && pool.length > 0) {
     let bestIdx = -1;
@@ -174,8 +233,8 @@ export function diversify(scored: readonly Scored[], count: number, currentArtis
     for (let i = 0; i < pool.length; i++) {
       const key = artistKey(pool[i]!.artist);
       const seen = perArtist.get(key) ?? 0;
-      if (seen >= 2) continue;
-      const value = pool[i]!.score - seen * 0.22 - (key === last ? 0.3 : 0);
+      if (seen >= (key === own ? 3 : 2)) continue;
+      const value = pool[i]!.score - seen * (key === own ? 0.1 : 0.22) - (key === last ? 0.3 : 0);
       if (value > bestValue) {
         bestValue = value;
         bestIdx = i;
@@ -222,6 +281,8 @@ export function bestMatch(
 }
 
 export interface RecoSources {
+  /** Songs that go with one YouTube song: its radio, and "you might also like". */
+  neighbours?(videoId: string): Promise<{ radio: UnifiedTrack[]; alike: UnifiedTrack[] }>;
   /** Songs the current track's own source says go with it. */
   related(track: UnifiedTrack): Promise<UnifiedTrack[]>;
   /** Free-text search across the playable sources. */
@@ -242,6 +303,19 @@ export interface PickRequest {
 }
 
 const MATCH_TTL_MS = 12 * 60 * 60_000;
+/** With this many songs chosen by the song itself, guessing by artist would only water them down. */
+const ENOUGH_NEIGHBOURS = 12;
+/** Suggestions should be up within a few seconds, so language and year get this long. */
+const FACTS_WAIT_MS = 3500;
+
+function within<T>(work: Promise<T>, ms: number, otherwise: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(otherwise), ms);
+    work.then(resolve, () => resolve(otherwise)).finally(() => clearTimeout(timer));
+  });
+}
+
+const NOTHING: SongFacts = { language: null, year: null };
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
@@ -263,6 +337,7 @@ export class RecoEngine {
   constructor(
     private readonly similar: SimilarMusic,
     private readonly sources: RecoSources,
+    private readonly facts: SongFactSource | null = null,
   ) {}
 
   async pick(req: PickRequest): Promise<UnifiedTrack[]> {
@@ -272,17 +347,45 @@ export class RecoEngine {
     const seeds = pickSeeds(req.current, req.signals, taste, req.present);
     if (seeds.length === 0) return [];
 
-    const gathered = await Promise.all([
-      ...seeds.map((seed, i) => this.fromArtist(seed, i === 0 ? 7 : 4)),
-      req.current ? this.fromSource(req.current) : Promise.resolve([]),
-    ]);
+    const factsNow = req.current && this.facts ? within(this.facts.lookup(req.current.title, req.current.artist), FACTS_WAIT_MS, NOTHING) : undefined;
+    let gathered = await this.fromSongs(req);
+    if (gathered.length < ENOUGH_NEIGHBOURS) {
+      const more = await Promise.all([
+        ...seeds.map((seed, i) => this.fromArtist(seed, i === 0 ? 7 : 4)),
+        req.current ? this.fromSource(req.current) : Promise.resolve([]),
+      ]);
+      gathered = [...gathered, ...more.flat()];
+    }
 
-    const scored = scoreCandidates(gathered.flat(), {
+    const ctx: RankContext = {
       taste,
       blocked: this.blockedSongs(req, now),
+      blockedSongs: [
+        ...(req.current ? [req.current] : []),
+        ...req.queue,
+        ...req.history.slice(0, REPLAY_BLOCK_COUNT).map((h) => h.track),
+        ...req.signals.filter((s) => WEIGHT[s.kind] < 0),
+      ],
       presentCount: req.present.length,
       current: req.current,
-    });
+    };
+    let scored = scoreCandidates(gathered, ctx);
+    if (factsNow && this.facts) {
+      // Look into the likeliest songs only, then let language and era have their say.
+      const facts = new Map<string, SongFacts>();
+      const likely = scored.slice(0, count * 3);
+      await within(
+        mapLimit(likely, 10, async (c) => {
+          facts.set(songKey(c.title, c.artist), await this.facts!.lookup(c.title, c.artist));
+        }),
+        FACTS_WAIT_MS,
+        [],
+      );
+      const settled = { ...ctx, currentFacts: await factsNow, facts };
+      const again = scoreCandidates(likely, settled).filter((c) => c.score > 0);
+      // Too strict for a small pool? Then a looser match is better than an empty list.
+      scored = again.length >= Math.min(4, scored.length) ? again : scoreCandidates(gathered, settled);
+    }
     // Ask for spares, because some songs will have no playable copy.
     const shortlist = diversify(scored, count * 2, req.current?.artist ?? null);
 
@@ -309,6 +412,75 @@ export class RecoEngine {
       if (WEIGHT[s.kind] < 0) blocked.add(songKey(s.title, s.artist));
     }
     return blocked;
+  }
+
+  /**
+   * Songs chosen by song, not by artist. The song that is on counts most; one recent favourite
+   * from each person adds a little of everybody. A song that several lists agree on wins.
+   */
+  private async fromSongs(req: PickRequest): Promise<Candidate[]> {
+    const { neighbours } = this.sources;
+    if (!neighbours || !req.current) return [];
+    const starts: { title: string; artist: string; track: UnifiedTrack | null; weight: number; reason: string }[] = [
+      { title: req.current.title, artist: req.current.artist, track: req.current, weight: 1, reason: `Goes with ${baseTitle(req.current.title)}` },
+    ];
+    const known = [...req.queue, ...req.history.map((h) => h.track)];
+    const liked = [...req.signals].filter((s) => WEIGHT[s.kind] > 0).sort((a, b) => b.atMs - a.atMs);
+    for (const person of req.present.slice(0, 3)) {
+      const s = liked.find((x) => x.person === person && !starts.some((y) => sameTitle(y.title, x.title)));
+      if (!s) continue;
+      starts.push({
+        title: s.title,
+        artist: s.artist,
+        track: known.find((t) => t.source === 'youtube' && songKey(t.title, t.artist) === songKey(s.title, s.artist)) ?? null,
+        weight: 0.35,
+        reason: `${person} likes ${baseTitle(s.title)}`,
+      });
+    }
+
+    const pool = new Map<string, Candidate>();
+    await Promise.all(
+      starts.map(async (start) => {
+        const id = await this.youtubeIdOf(start);
+        if (!id) return;
+        const { radio, alike } = await neighbours(id).catch(() => ({ radio: [], alike: [] }));
+        for (const [list, share] of [[radio, 0.55], [alike, 0.5]] as const) {
+          list.forEach((t, rank) => {
+            const key = songKey(t.title, t.artist);
+            const worth = (start.weight * share) / (1 + rank / 14);
+            const c = pool.get(key);
+            if (!c) {
+              pool.set(key, {
+                title: t.title,
+                artist: t.artist,
+                durationSec: t.durationSec,
+                relevance: worth,
+                popularity: 0.5,
+                reason: start.reason,
+                // Without a length the room could not tell when it ends, so find a full copy later.
+                playable: t.durationSec ? t : null,
+              });
+              return;
+            }
+            c.relevance += worth;
+            if (start.weight === 1) c.reason = start.reason;
+            if (!c.playable && t.durationSec) Object.assign(c, { playable: t, durationSec: t.durationSec });
+          });
+        }
+      }),
+    );
+    return [...pool.values()].map((c) => ({ ...c, relevance: Math.min(1, c.relevance) }));
+  }
+
+  /** The YouTube copy of a song, so an upload or an Audius track gets the same treatment. */
+  private async youtubeIdOf(start: { title: string; artist: string; track: UnifiedTrack | null }): Promise<string | null> {
+    if (start.track?.source === 'youtube') return start.track.sourceTrackId;
+    const found = await this.sources.search(`${baseTitle(start.title)} ${primaryArtist(start.artist)}`).catch(() => []);
+    const match = bestMatch(
+      { title: start.title, artist: start.artist, durationSec: start.track?.durationSec ?? null },
+      found.filter((t) => t.source === 'youtube'),
+    );
+    return match?.sourceTrackId ?? null;
   }
 
   private async fromArtist(seed: Seed, relatedCount: number): Promise<Candidate[]> {

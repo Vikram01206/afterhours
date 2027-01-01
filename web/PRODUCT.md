@@ -28,6 +28,9 @@ Young Serif for titles and song names, Libre Franklin for controls, Libre Caslon
 ## Rules
 - Tapping a song adds it to the queue. Playing it now interrupts everyone, so that is a separate button.
 - Every suggestion can say why it is there.
+- Suggestions go by the song, not just the artist, and stay in its language and near its years. Tamil follows Tamil, and the eighties follow the eighties.
+- A change of song is a fade and a start, never a gap or a jump. The next song loads quietly while this one plays, and the room starts it when everyone can. Blending two songs together is only for when a song ends by itself.
+- Anyone who arrives mid-song hears nothing until they are in step.
 - With the screen off, our own audio plays on with lock-screen buttons, and pausing there is only for you. YouTube stops its player, so YouTube songs keep the screen awake and offer pocket mode: a black screen that is still on.
 - The emoji button in chat is for computers. Phones have emoji on the keyboard.
 - Lyrics are for the right song or not shown. Tamil songs use Tamil script first, with English letters under it.

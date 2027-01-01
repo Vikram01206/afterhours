@@ -20,6 +20,7 @@ import { ProviderRegistry } from './providers/registry.js';
 import { LyricsService } from './lyrics/service.js';
 import { RoomManager } from './rooms/manager.js';
 import { RecoEngine } from './reco/engine.js';
+import { ItunesSongFacts } from './reco/facts.js';
 import { DeezerSimilarMusic } from './reco/similar.js';
 import { audioLabel } from './audioLabel.js';
 import { generateAuthToken, hashSessionToken, makeUserRecord, verifyPassword } from './auth.js';
@@ -131,13 +132,14 @@ async function bootApp(): Promise<void> {
   const providers = new ProviderRegistry();
   const lyrics = new LyricsService(store);
   const reco = new RecoEngine(new DeezerSimilarMusic(), {
+    neighbours: (videoId) => providers.songNeighbours(videoId),
     related: async (track) =>
       isStreamableTrackSource(track.source)
         ? providers.getRelated(track.source, track.sourceTrackId, { title: track.title, artist: track.artist })
         : [],
     // Archive.org search is slow and rarely has the named song, so matching skips it.
     search: (query) => providers.search(query, { sources: ['addon', 'youtube', 'audius'] }),
-  });
+  }, new ItunesSongFacts(store));
   const rooms = new RoomManager(store, storage, providers, reco);
   const limiter = new RateLimiter();
 

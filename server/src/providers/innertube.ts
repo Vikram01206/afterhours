@@ -28,6 +28,23 @@ type PlayerClientName = (typeof CLIENT_ORDER)[number];
 const EXCLUDE_MS = 10 * 60_000;
 const VERDICT_TTL_MS = 10 * 60_000;
 const STREAM_CACHE_MS = 12 * 60_000;
+const RADIO_CACHE_MS = 12 * 60 * 60_000;
+const RADIO_CACHE_MAX = 400;
+/** Whose charts and listening habits the suggestions come from, wherever the server itself is. */
+const MUSIC_REGION = process.env.MUSIC_REGION || 'IN';
+
+/** Songs that go with one song, from two lists that are made in different ways. */
+export interface SongNeighbours {
+  /** What its radio station plays. */
+  radio: UnifiedTrack[];
+  /** "You might also like". */
+  alike: UnifiedTrack[];
+}
+
+/** "Composer: Ilaiyaraaja, Lyricist: Vaali" is how some labels file their songs. */
+function tidyCredits(names: string | undefined): string {
+  return (names ?? '').replace(/\b(?:composer|lyricist|singer|music)\s*:\s*/gi, '').trim();
+}
 
 interface CachedStream {
   stream: ResolvedStream;
@@ -40,6 +57,8 @@ export class InnerTubeProvider implements StreamProvider {
   private readonly excluded = new Map<string, Map<PlayerClientName, number>>();
   private readonly verdicts = new Map<string, { reason: string; expiresAtMs: number }>();
   private readonly streamCache = new Map<string, CachedStream>();
+  private musicPromise: Promise<Innertube> | null = null;
+  private readonly neighbours = new Map<string, { value: Promise<SongNeighbours>; untilMs: number }>();
 
   invalidateCache(videoId: string): void {
     this.streamCache.delete(videoId);
@@ -57,6 +76,20 @@ export class InnerTubeProvider implements StreamProvider {
       });
     }
     return this.ytPromise;
+  }
+
+  /** A second client just for suggestions, so its region never touches playback. */
+  private getMusicClient(): Promise<Innertube> {
+    this.musicPromise ??= Innertube.create({
+      cache: new UniversalCache(false),
+      generate_session_locally: true,
+      retrieve_player: false,
+      location: MUSIC_REGION,
+    }).catch((err) => {
+      this.musicPromise = null;
+      throw err;
+    });
+    return this.musicPromise;
   }
 
   private pickArtwork(thumbnails: { url?: string; width?: number }[] | undefined): string | null {
@@ -91,7 +124,7 @@ export class InnerTubeProvider implements StreamProvider {
           const videoId = item.id;
           if (!videoId) continue;
           const title = typeof item.title === 'string' ? item.title : item.title?.text ?? 'Untitled';
-          const artist = item.artists?.map((a) => a.name).filter(Boolean).join(', ') || 'Unknown Artist';
+          const artist = tidyCredits(item.artists?.map((a) => a.name).filter(Boolean).join(', ')) || 'Unknown Artist';
           const thumbs = item.thumbnail?.contents ?? item.thumbnails;
           items.push({
             id: `yt:${videoId}`,
@@ -296,9 +329,60 @@ export class InnerTubeProvider implements StreamProvider {
     throw new Error(lastError);
   }
 
-  async getRelated(videoId: string): Promise<UnifiedTrack[]> {
+  /** Kept for half a day: a room asks again every time a song comes back round. */
+  songNeighbours(videoId: string): Promise<SongNeighbours> {
+    const kept = this.neighbours.get(videoId);
+    if (kept && kept.untilMs > Date.now()) return kept.value;
+    if (this.neighbours.size >= RADIO_CACHE_MAX) {
+      const oldest = this.neighbours.keys().next().value;
+      if (oldest !== undefined) this.neighbours.delete(oldest);
+    }
+    const value = Promise.all([this.getRelated(videoId, 40), this.getAlike(videoId)]).then(([radio, alike]) => {
+      if (radio.length + alike.length === 0) this.neighbours.delete(videoId);
+      return { radio, alike };
+    });
+    this.neighbours.set(videoId, { value, untilMs: Date.now() + RADIO_CACHE_MS });
+    return value;
+  }
+
+  private async getAlike(videoId: string): Promise<UnifiedTrack[]> {
     try {
-      const yt = await this.getClient();
+      const yt = await this.getMusicClient();
+      const page = (await yt.music.getRelated(videoId)) as unknown as { contents?: { contents?: unknown[] }[] };
+      // The first shelf with songs is "You might also like". Later ones are playlists and albums.
+      for (const shelf of (page.contents ?? []).slice(0, 2)) {
+        const songs = (shelf.contents ?? []) as {
+          id?: string;
+          item_type?: string;
+          title?: string | { toString(): string };
+          artists?: { name?: string }[];
+          duration?: { seconds?: number };
+          thumbnail?: { contents?: { url?: string; width?: number }[] };
+        }[];
+        const out = songs
+          .filter((s) => s.id && s.id !== videoId && s.artists?.length)
+          .map((s) => ({
+            id: `yt:${s.id}`,
+            source: 'youtube' as const,
+            sourceTrackId: s.id!,
+            title: s.title?.toString() ?? 'Untitled',
+            artist: tidyCredits(s.artists!.map((a) => a.name).filter(Boolean).join(', ')) || 'Unknown Artist',
+            durationSec: s.duration?.seconds ?? null,
+            artworkUrl: this.pickArtwork(s.thumbnail?.contents),
+            formatLabel: 'Audio · Stream',
+            fromAutoplay: true,
+          }));
+        if (out.length > 0) return out;
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  }
+
+  async getRelated(videoId: string, limit = 10): Promise<UnifiedTrack[]> {
+    try {
+      const yt = await this.getMusicClient();
       const upNext = await yt.music.getUpNext(videoId, true);
       const items = (upNext.contents ?? []) as unknown as {
         video_id?: string;
@@ -309,13 +393,13 @@ export class InnerTubeProvider implements StreamProvider {
       }[];
       return items
         .filter((it) => it.video_id && it.video_id !== videoId)
-        .slice(0, 10)
+        .slice(0, limit)
         .map((it) => ({
           id: `yt:${it.video_id}`,
           source: 'youtube' as const,
           sourceTrackId: it.video_id!,
           title: it.title?.toString() ?? 'Untitled',
-          artist: it.artists?.map((a) => a.name).filter(Boolean).join(', ') || 'Unknown Artist',
+          artist: tidyCredits(it.artists?.map((a) => a.name).filter(Boolean).join(', ')) || 'Unknown Artist',
           durationSec: it.duration?.seconds ?? null,
           artworkUrl: this.pickArtwork(it.thumbnail),
           formatLabel: 'Audio · Stream',

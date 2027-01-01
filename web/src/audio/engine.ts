@@ -6,6 +6,7 @@ import {
 } from '@afterhours/shared';
 import { apiUrl } from '../config';
 import { usePrefs } from '../lib/prefs';
+import type { SwitchPlan } from './youtubeEmbed';
 
 export function streamUrlForTrack(track: UnifiedTrack): string {
   if (track.source === 'upload') {
@@ -53,6 +54,8 @@ class DualDeckAudioEngine {
 
   onTimeUpdate?: (sec: number, durationSec: number) => void;
   onStatusChange?: (status: 'idle' | 'loading' | 'playing' | 'paused' | 'error', error?: string) => void;
+  /** The next song is loaded and can start at once. */
+  onPrepared?: (trackId: string) => void;
 
   setTargetPositionProvider(provider: (() => number | null) | null): void {
     this.getTargetPositionSec = provider;
@@ -125,6 +128,10 @@ class DualDeckAudioEngine {
     };
     el.addEventListener('loadedmetadata', applyPendingSeek);
     el.addEventListener('canplay', applyPendingSeek);
+    el.addEventListener('canplay', () => {
+      const id = this.loadedTrackIds[idx];
+      if (idx !== this.activeIdx && id && !this.isCrossfading) this.onPrepared?.(id);
+    });
     el.addEventListener('timeupdate', () => {
       if (idx !== this.activeIdx) return;
       const dur = Number.isFinite(el.duration) ? el.duration : 0;
@@ -187,77 +194,95 @@ class DualDeckAudioEngine {
       clearInterval(this.fadeTimer);
       this.fadeTimer = null;
     }
+    if (this.isCrossfading) this.decks[this.outgoingIdx].pause();
     this.isCrossfading = false;
-    this.front.volume = this.effectiveVolume();
-    this.back.volume = 0;
+    this.applyVolume();
   }
 
   preloadNext(track: UnifiedTrack | null): void {
     const backIdx: 0 | 1 = this.activeIdx === 0 ? 1 : 0;
-    if (!track || this.loadedTrackIds[backIdx] === track.id) return;
+    // The back player is still fading the last song out. Taking it now would cut that short.
+    if (!track || this.isCrossfading || this.loadedTrackIds[backIdx] === track.id) return;
     const url = streamUrlForTrack(track);
     this.loadedTrackIds[backIdx] = track.id;
     this.back.src = url;
     this.back.load();
   }
 
-  loadTrack(track: UnifiedTrack, crossfadeSec = 0): void {
-    const url = streamUrlForTrack(track);
-    const backIdx: 0 | 1 = this.activeIdx === 0 ? 1 : 0;
+  get preparedTrackId(): string | null {
+    const backIdx = this.activeIdx === 0 ? 1 : 0;
+    return !this.isCrossfading && this.back.readyState >= 3 ? this.loadedTrackIds[backIdx] : null;
+  }
 
-    // Equal-power crossfade if front is playing and crossfade enabled
-    if (crossfadeSec > 0 && !this.front.paused && this.loadedTrackIds[this.activeIdx] && this.loadedTrackIds[this.activeIdx] !== track.id) {
-      this.cancelCrossfade();
-      const outgoingIdx = this.activeIdx;
-      const outgoing = this.front;
-      const incoming = this.back;
-      if (this.loadedTrackIds[backIdx] !== track.id) {
-        incoming.src = url;
-        this.loadedTrackIds[backIdx] = track.id;
-      }
-      try {
-        incoming.currentTime = 0;
-      } catch {
-        // Not seekable yet
-      }
-      incoming.volume = 0;
-      this.outgoingIdx = outgoingIdx;
+  /**
+   * Put a song on. It waits for play(). If another one is playing, that one fades out
+   * meanwhile on the other player.
+   */
+  loadTrack(track: UnifiedTrack, plan: SwitchPlan = {}): void {
+    if (this.loadedTrackIds[this.activeIdx] === track.id) return;
+    this.cancelCrossfade();
+    const outgoingIdx = this.activeIdx;
+    const backIdx: 0 | 1 = outgoingIdx === 0 ? 1 : 0;
+    const playing = !this.front.paused && Boolean(this.loadedTrackIds[outgoingIdx]);
+    const waiting = this.loadedTrackIds[backIdx] === track.id;
+
+    if (playing || waiting) {
       this.activeIdx = backIdx;
-      this.fadeGains = { a: 1, b: 0 };
-      this.isCrossfading = true;
-      const startedAt = performance.now();
+      if (playing) this.fadeOut(outgoingIdx, plan);
+      else this.decks[outgoingIdx].pause();
+    }
+    this.pendingSeekSec[this.activeIdx] = null;
+    this.front.playbackRate = 1;
+    if (!waiting) {
+      this.loadedTrackIds[this.activeIdx] = track.id;
+      this.front.src = streamUrlForTrack(track);
+      this.front.load();
+      this.onStatusChange?.('loading');
+    }
+    this.applyVolume();
+  }
 
-      void incoming.play().catch(() => {
-        this.cancelCrossfade();
-      });
-
-      this.fadeTimer = setInterval(() => {
-        const elapsedSec = (performance.now() - startedAt) / 1000;
-        const { u, gainA, gainB } = equalPowerCrossfade(elapsedSec, 0, crossfadeSec);
-        this.fadeGains = { a: gainA, b: gainB };
-        this.applyVolume();
-        if (u >= 1) {
-          outgoing.pause();
-          outgoing.volume = 0;
-          this.isCrossfading = false;
-          this.applyVolume();
-          if (this.fadeTimer) {
-            clearInterval(this.fadeTimer);
-            this.fadeTimer = null;
-          }
-        }
-      }, 40);
+  /** Another kind of player takes over: fade out, then let go of both songs. */
+  standDown(plan: SwitchPlan = {}): void {
+    if (!this.loadedTrackIds[0] && !this.loadedTrackIds[1]) return;
+    if (this.isCrossfading && !this.loadedTrackIds[this.activeIdx]) return;
+    const idx = this.activeIdx;
+    if (this.front.paused) {
+      this.reset();
       return;
     }
-
     this.cancelCrossfade();
-    if (this.loadedTrackIds[this.activeIdx] === track.id) return;
-    this.loadedTrackIds[this.activeIdx] = track.id;
-    this.pendingSeekSec[this.activeIdx] = null;
-    this.front.src = url;
-    this.front.playbackRate = 1;
-    this.front.load();
-    this.onStatusChange?.('loading');
+    const backIdx: 0 | 1 = idx === 0 ? 1 : 0;
+    this.clear(backIdx);
+    this.activeIdx = backIdx;
+    this.fadeOut(idx, plan, () => this.clear(idx));
+  }
+
+  private clear(idx: 0 | 1): void {
+    const el = this.decks[idx];
+    this.loadedTrackIds[idx] = null;
+    el.pause();
+    el.removeAttribute('src');
+    el.load();
+  }
+
+  private fadeOut(idx: 0 | 1, plan: SwitchPlan, done?: () => void): void {
+    const wait = Math.max(0, plan.waitMs ?? 0);
+    const cross = plan.crossfadeMs ?? 0;
+    const ms = cross > 0 ? cross : Math.min(Math.max(plan.fadeMs ?? 250, 120), Math.max(wait, 120));
+    const startAt = performance.now() + (cross > 0 ? wait : Math.max(0, wait - ms));
+    this.outgoingIdx = idx;
+    this.fadeGains = { a: 1, b: cross > 0 ? 0 : 1 };
+    this.isCrossfading = true;
+    this.fadeTimer = setInterval(() => {
+      const { u, gainA, gainB } = equalPowerCrossfade((performance.now() - startAt) / 1000, 0, ms / 1000);
+      this.fadeGains = { a: gainA, b: cross > 0 ? gainB : 1 };
+      this.applyVolume();
+      if (u < 1) return;
+      this.decks[idx].pause();
+      this.cancelCrossfade();
+      done?.();
+    }, 40);
   }
 
   private async reportStreamError(idx: 0 | 1, fallbackMessage: string): Promise<void> {

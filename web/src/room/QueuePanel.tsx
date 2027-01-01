@@ -16,6 +16,7 @@ import {
 import type { UnifiedTrack } from '@afterhours/shared';
 import { Button, IconButton, LosslessBadge, Toggle, TrackRow, trackQuality } from '../components/ui';
 import { useFlash, useLocked } from '../lib/hooks';
+import { splitTitle } from '../lib/titles';
 import { usePrefs } from '../lib/prefs';
 import { useRoomStore } from '../state/useRoomStore';
 
@@ -471,7 +472,7 @@ function Picks() {
         autoplay && <p className="px-2 pb-1 text-sm text-ink-3">When the queue ends, the room carries on from this list.</p>
       )}
       {shown.length > 0 && current && (
-        <p className="px-2 pb-1 text-sm text-ink-3">Based on {current.artist.split(',')[0]} and what you all play here.</p>
+        <p className="px-2 pb-1 text-sm text-ink-3">Songs that go with {splitTitle(current.title).title}, and what you all like here.</p>
       )}
       {shown.length === 0 && (loading ? <RowSkeletons /> : <p className="px-2 text-base text-ink-2">No good matches for this song yet.</p>)}
       <AnimatePresence initial={false} mode="popLayout">

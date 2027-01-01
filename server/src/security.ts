@@ -225,7 +225,7 @@ const controlActionSchema = z.discriminatedUnion('action', [
 export const wsClientFrameSchema = z.union([
   z.object({ type: z.literal('ping'), clientMs: z.number().finite().min(0) }),
   z.object({ type: z.literal('syncQueue') }),
-  z.object({ type: z.literal('report'), positionMs: finiteNonNeg, isPlaying: z.boolean() }),
+  z.object({ type: z.literal('report'), positionMs: finiteNonNeg, isPlaying: z.boolean(), preparedTrackId: z.string().min(1).max(200).nullish() }),
   controlActionSchema,
   z.object({ type: z.literal('vote.nominate'), track: trackSchema }),
   z.object({ type: z.literal('vote.toggle'), candidateId: z.string().min(1).max(80) }),

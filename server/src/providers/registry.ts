@@ -2,11 +2,11 @@ import type { TrackSource, UnifiedTrack } from '@afterhours/shared';
 import { AddonProvider, loadAddonsFromEnv } from './addon.js';
 import { ArchiveProvider } from './archive.js';
 import { AudiusProvider } from './audius.js';
-import { InnerTubeProvider } from './innertube.js';
+import { InnerTubeProvider, type SongNeighbours } from './innertube.js';
 import { ItunesProvider } from './itunes.js';
 import { YoutubeDataProvider } from './youtubeData.js';
 import type { ResolvedStream, StreamOptions, StreamProvider } from './types.js';
-import { isNotASong, norm, songKey, variantsOf } from '../reco/text.js';
+import { baseTitle, isNotASong, norm, songKey, variantsOf } from '../reco/text.js';
 
 export type StreamableSource = Exclude<TrackSource, 'upload'>;
 
@@ -58,6 +58,9 @@ export function rankSearch(query: string, lists: readonly UnifiedTrack[][], pref
       const covered = words.filter((w) => haystack.has(w)).length / Math.max(1, words.length);
       let score = covered - idx * 0.03 - sourceIdx * 0.08;
       if (title === norm(query)) score += 0.3;
+      // "Munbe Vaa A.R. Rahman" names the song, so it goes ahead of everything else by him.
+      const own = norm(baseTitle(track.title)).split(' ');
+      if (own.length > 1 && own.every((w) => words.includes(w))) score += 0.35;
       if (isNotASong(track.title, track.durationSec)) score -= 0.5;
       return { track, score };
     }),
@@ -242,6 +245,14 @@ export class ProviderRegistry {
       this.youtube.invalidateCache(sourceTrackId);
       this.youtubeFallbackCache.delete(sourceTrackId);
     }
+  }
+
+  /** Songs that go with a YouTube song, labelled the way this server plays them. */
+  async songNeighbours(videoId: string): Promise<SongNeighbours> {
+    const found = await this.youtube.songNeighbours(videoId);
+    if (INCLUDE_YOUTUBE_SEARCH) return found;
+    const label = (t: UnifiedTrack) => ({ ...t, formatLabel: 'YouTube · Synced' });
+    return { radio: found.radio.map(label), alike: found.alike.map(label) };
   }
 
   async getRelated(source: StreamableSource, sourceTrackId: string, hint?: TrackHint): Promise<UnifiedTrack[]> {

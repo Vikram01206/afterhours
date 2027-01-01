@@ -1,6 +1,12 @@
 export const SYNC_CONSTANTS = {
   /** Low-latency scheduled play lead so all clients align start beats cleanly. */
   PLAY_LEAD_MS: 180,
+  /** Lead for a new song nobody has loaded yet: long enough for players to fetch it, so it starts at its first beat. */
+  SWITCH_LEAD_MS: 1300,
+  /** Lead for a new song everybody already has loaded. */
+  SWITCH_READY_LEAD_MS: 380,
+  /** Breath between one song ending by itself and the next. */
+  SONG_GAP_MS: 250,
   /** Above this drift, perform a hard seek instead of rate nudging. */
   SOFT_SYNC_MAX_MS: 350,
   /** Minimum interval between hard seeks. */

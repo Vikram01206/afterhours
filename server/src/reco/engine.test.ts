@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { UnifiedTrack } from '@afterhours/shared';
-import { RecoEngine, bestMatch, buildTaste, diversify, pickSeeds, scoreCandidates, type Candidate, type RoomSignal } from './engine.js';
+import { RecoEngine, bestMatch, buildTaste, diversify, fit, pickSeeds, scoreCandidates, type Candidate, type RoomSignal } from './engine.js';
+import { ItunesSongFacts, languageOfTitle } from './facts.js';
 import type { SimilarMusic } from './similar.js';
-import { baseTitle, isNotASong, songKey } from './text.js';
+import { baseTitle, credits, isNotASong, sameTitle, sharesArtist, songKey } from './text.js';
 
 const NOW = 1_800_000_000_000;
 const DAY = 24 * 60 * 60_000;
@@ -43,6 +44,66 @@ describe('text matching', () => {
     expect(isNotASong('Toxic Wraith ID Showcase 2025', 200)).toBe(true);
     expect(isNotASong('170629084', 307)).toBe(true);
     expect(isNotASong('A Moment Apart', 235)).toBe(false);
+  });
+});
+
+describe('same song, other spelling', () => {
+  it('joins spellings and versions of one song', () => {
+    expect(sameTitle('Rasathi Unna', 'Rasathi Unnai')).toBe(true);
+    expect(sameTitle('En Iniya Pon Nilave', 'En Iniya Pon Nilave Pon')).toBe(true);
+    expect(sameTitle('Stay', 'Stan')).toBe(false);
+    expect(sameTitle('Vaathi Coming', 'Vaathi Raid')).toBe(false);
+  });
+
+  it('reads everybody in the credits', () => {
+    expect(credits('Composer: Ilaiyaraaja, Lyricist: Vaali')).toEqual(['Ilaiyaraaja', 'Vaali']);
+    expect(sharesArtist('A.R. Rahman, Sid Sriram', 'Leon James, Sid Sriram')).toBe(true);
+    expect(sharesArtist('A.R. Rahman', 'Leon James')).toBe(false);
+  });
+});
+
+describe('language and era', () => {
+  const apple = (songs: { trackName: string; primaryGenreName: string; releaseDate: string }[], artistName = 'Maestro') => {
+    let asked = 0;
+    const fetcher = (async () => {
+      asked++;
+      return new Response(JSON.stringify({ results: songs.map((s) => ({ ...s, artistName })) }));
+    }) as unknown as typeof fetch;
+    return { fetcher, count: () => asked };
+  };
+  const old = { trackName: 'Kanne Kalaimaane', primaryGenreName: 'Tamil', releaseDate: '1982-01-01' };
+
+  it('takes the first year a song came out, and asks once per artist', async () => {
+    const api = apple([{ ...old, releaseDate: '2015-01-01' }, old, { ...old, trackName: 'Nilaave Vaa', releaseDate: '1986-01-01' }]);
+    const facts = new ItunesSongFacts(null, api.fetcher);
+    expect(await facts.lookup('Kanne Kalaimaane', 'Maestro')).toEqual({ language: 'tamil', year: 1982 });
+    // Spelled by ear, still the same song
+    expect(await facts.lookup('Nilave Vaa', 'Maestro')).toEqual({ language: 'tamil', year: 1986 });
+    expect(api.count()).toBe(1);
+  });
+
+  it('does not guess for someone who sings in many languages', async () => {
+    const songs = ['Tamil', 'Telugu', 'Bollywood', 'Malayalam', 'Tamil'].map((primaryGenreName, i) => ({ trackName: `Song number ${'abcde'[i]}`, primaryGenreName, releaseDate: '2001-01-01' }));
+    expect(await new ItunesSongFacts(null, apple(songs).fetcher).lookup('Something Else', 'Maestro')).toEqual({ language: null, year: null });
+  });
+
+  it('carries on without answers when Apple says no', async () => {
+    const facts = new ItunesSongFacts(null, (async () => new Response('', { status: 403 })) as unknown as typeof fetch);
+    expect(await facts.lookup('Anything', 'Maestro')).toEqual({ language: null, year: null });
+  });
+
+  it('reads the language from the title', () => {
+    expect(languageOfTitle('Powerhouse (From "Coolie") (Tamil)')).toBe('tamil');
+    expect(languageOfTitle('Hukum - Thalaivar Alappara - Telugu')).toBe('telugu');
+    expect(languageOfTitle('கண்ணே கலைமானே')).toBe('tamil');
+    expect(languageOfTitle('Blinding Lights')).toBeNull();
+  });
+
+  it('puts the wrong language well behind, and the same years ahead', () => {
+    const now = { language: 'tamil', year: 1982 };
+    expect(fit(now, { language: 'hindi', year: 1983 })).toBeLessThan(-0.4);
+    expect(fit(now, { language: 'tamil', year: 1984 })).toBeGreaterThan(fit(now, { language: 'tamil', year: 2019 }));
+    expect(fit(now, { language: null, year: null })).toBe(0);
   });
 });
 
@@ -143,6 +204,28 @@ describe('RecoEngine', () => {
     expect(picks.every((p) => p.reason)).toBe(true);
     expect(picks.some((p) => p.artist === 'Cousin' || p.artist === 'DJ')).toBe(false);
     expect(picks[0]!.reason).toBe('Goes with Current');
+  });
+
+  it('goes by the song, and lets lists that agree win', async () => {
+    const yt = (title: string, artist: string, durationSec: number | null = 200): UnifiedTrack => ({ ...track(title, artist, durationSec), source: 'youtube', id: `yt:${title}`, sourceTrackId: title });
+    const names = 'abcdefghijklm'.split('').map((l) => yt(`Neighbour song ${l.repeat(4)}`, `Singer ${l}`));
+    const bySong = new RecoEngine(
+      similar,
+      {
+        related: async () => [],
+        search: async () => [],
+        neighbours: async () => ({
+          radio: [...names.slice(0, 6), yt('Hindi one', 'Kishore'), ...names.slice(6)],
+          alike: [yt('Neighbour song ffff', 'Singer f', null)],
+        }),
+      },
+      { lookup: async (title) => ({ language: title === 'Hindi one' ? 'hindi' : 'tamil', year: 1990 }) },
+    );
+    const picks = await bySong.pick({ ...base, current: yt('Now playing', 'Current') });
+    expect(picks[0]!.title).toBe('Neighbour song ffff');
+    expect(picks).toHaveLength(8);
+    expect(picks.some((p) => p.title === 'Hindi one')).toBe(false);
+    expect(picks.every((p) => p.durationSec)).toBe(true);
   });
 
   it('moves on when asked for other songs', async () => {

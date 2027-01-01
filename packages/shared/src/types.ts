@@ -227,7 +227,8 @@ export type ControlAction =
 export type WsClientFrame =
   | { type: 'ping'; clientMs: number }
   | { type: 'syncQueue' }
-  | { type: 'report'; positionMs: number; isPlaying: boolean }
+  /** preparedTrackId: the next song, once it is loaded here and can start at once. */
+  | { type: 'report'; positionMs: number; isPlaying: boolean; preparedTrackId?: string | null }
   | ({ type: 'control' } & ControlAction)
   | { type: 'vote.nominate'; track: UnifiedTrack }
   | { type: 'vote.toggle'; candidateId: string }

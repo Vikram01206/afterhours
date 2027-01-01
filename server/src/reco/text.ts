@@ -26,8 +26,22 @@ export function baseTitle(title: string): string {
 
 /** First credited artist: "ODESZA, Zyra" -> "ODESZA". Keeps "&" because bands use it. */
 export function primaryArtist(artist: string): string {
-  const first = artist.split(/,|;|\s+(?:feat|ft|featuring)\.?\s+/i)[0] ?? artist;
-  return first.replace(/\s+-\s+Topic$/i, '').trim() || artist.trim();
+  return credits(artist)[0] ?? artist.trim();
+}
+
+/** Everyone credited, first name first: "A.R. Rahman, Sid Sriram" -> both. Keeps "&" because bands use it. */
+export function credits(artist: string): string[] {
+  return artist
+    .split(/,|;|\s+(?:feat|ft|featuring)\.?\s+/i)
+    .map((a) => a.replace(/\s+-\s+Topic$/i, '').replace(/^\s*(?:composer|lyricist)\s*:\s*/i, '').trim())
+    .filter(Boolean);
+}
+
+/** True when the two have anyone in common. */
+export function sharesArtist(a: string, b: string): boolean {
+  const key = (x: string) => norm(x).replace(/ /g, '');
+  const others = new Set(credits(b).map(key));
+  return credits(a).some((x) => others.has(key(x)));
 }
 
 export function artistKey(artist: string): string {
@@ -44,6 +58,34 @@ export function titleArtist(title: string): string | null {
 /** Same song on two catalogs gets the same key. */
 export function songKey(title: string, artist: string): string {
   return `${norm(baseTitle(title))}::${artistKey(artist)}`;
+}
+
+/** Letters that differ between two words, giving up past the limit. */
+function differsBy(a: string, b: string, limit: number): number {
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/**
+ * Same song under another spelling or version: "Rasathi Unna" and "Rasathi Unnai".
+ * Indian titles are spelled by ear, so one letter off is normal.
+ */
+export function sameTitle(a: string, b: string): boolean {
+  const x = norm(baseTitle(a)).replace(/ /g, '');
+  const y = norm(baseTitle(b)).replace(/ /g, '');
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (short.length >= 10 && long.startsWith(short)) return true;
+  return short.length >= 9 && differsBy(x, y, 1) <= 1;
 }
 
 /** Word overlap between two strings, 0 to 1. */
@@ -63,10 +105,16 @@ const VARIANTS: [string, RegExp][] = [
   ['remix', /\b(?:remix|rmx|bootleg|mashup|flip|vip|rework)\b/i],
   ['live', /\b(?:live|concert|unplugged)\b/i],
   ['karaoke', /\b(?:karaoke|instrumental|backing track)\b/i],
-  ['cover', /\b(?:cover|tribute|in the style of)\b/i],
+  ['cover', /\b(?:cover|tribute|in the style of|reprise|recreated)\b/i],
+  ['theme', /\b(?:theme|bgm|background score|original score|interlude)\b/i],
   ['altered', /\b(?:slowed|reverb|sped up|nightcore|8d|bass boosted|lo-?fi version)\b/i],
   ['mix', /\b(?:dj set|dj mix|mixtape|full album|jukebox|non-?stop|podcast|episode|showcase|megamix|compilation|mix\s*(?:vol|#|\d)|vol\.?\s*\d+|hours?\b.*\bmix)\b/i],
 ];
+
+/** Names that only ever put out other people's songs. */
+export function isCoverAct(artist: string): boolean {
+  return /\b(?:karaoke|tribute|covers?|lullab(?:y|ies)|string quartet|geek music|piano (?:guys|dreamers|covers?)|8d)\b/i.test(artist);
+}
 
 /** Labels such as "remix" or "live" that make a track a different recording. */
 export function variantsOf(title: string): Set<string> {

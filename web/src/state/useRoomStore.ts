@@ -27,7 +27,7 @@ import {
   type WsServerFrame,
 } from '@afterhours/shared';
 import { audioEngine, type SyncTelemetry } from '../audio/engine';
-import { youtubeEmbed } from '../audio/youtubeEmbed';
+import { youtubeEmbed, type SwitchPlan } from '../audio/youtubeEmbed';
 import { ambientBed, type AmbientMode } from '../audio/ambient';
 import { apiUrl, wsUrl } from '../config';
 import { usePrefs } from '../lib/prefs';
@@ -213,6 +213,8 @@ let syncInterval: ReturnType<typeof setInterval> | null = null;
 let anchorTimer: ReturnType<typeof setTimeout> | null = null;
 let wsLoopId = 0;
 let lastFetchedLyricsTrackId: string | null = null;
+/** The next song we last told the server is loaded here. */
+let toldPrepared: string | null = null;
 let pendingAnchorKey: string | null = null;
 const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const drawingTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -407,39 +409,69 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     }
   };
 
+  // Tell the server when the next song is loaded here. Once everybody's is, songs change at once.
+  const tellPrepared = (trackId: string | null) => {
+    if (trackId === toldPrepared) return;
+    toldPrepared = trackId;
+    const { playback, playheadSec } = get();
+    sendFrame({ type: 'report', positionMs: Math.max(0, Math.round(playheadSec * 1000)), isPlaying: playback.isPlaying, preparedTrackId: trackId });
+  };
+  youtubeEmbed.onPrepared = tellPrepared;
+  audioEngine.onPrepared = tellPrepared;
+
+  /** What will play after this, as far as anyone can tell. */
+  function upNext(state: RoomStoreState): UnifiedTrack | null {
+    const queued = state.queue.items[state.queue.index + 1];
+    if (queued || !state.autoplayEnabled) return queued ?? null;
+    return state.picks.find((p) => !state.queue.items.some((t) => t.id === p.id)) ?? null;
+  }
+
   function alignAudioWithRoom(): void {
     const state = get();
     const track = state.playback.track;
-    if (!state.code || !track) {
+    if (!state.code) {
       audioEngine.reset();
       youtubeEmbed.reset();
       return;
     }
+    if (!track) {
+      audioEngine.standDown();
+      youtubeEmbed.standDown();
+      // An empty room is a good time to get a player ready for the first song.
+      if (state.youtubeMode === 'embed') youtubeEmbed.prepare(null);
+      return;
+    }
 
     const useEmbed = isEmbedTrack(track, state.youtubeMode);
+    const clockNow = clock.serverNowMs();
+    const startPosMs = clockNow !== null ? effectivePositionAt(state.playback, clockNow) : state.playback.positionMs;
+    const startsInMs = clockNow !== null && state.playback.isPlaying ? Math.max(0, msUntilAnchor(state.playback, clockNow)) : 0;
+    // Somebody pressed a button: the old song starts going quiet at once. At a song's own end
+    // its last notes are left alone, and that is also where the room's crossfade belongs.
+    const byItself = state.playback.updatedBy === 'System' || state.playback.updatedBy === 'Autoplay';
+    const plan: SwitchPlan = {
+      waitMs: startsInMs,
+      fadeMs: byItself ? 300 : Math.max(300, startsInMs),
+      crossfadeMs: byItself && state.playback.isPlaying ? state.crossfadeSec * 1000 : 0,
+    };
+    const changed = useEmbed ? youtubeEmbed.currentTrackId !== track.id : audioEngine.currentTrackId !== track.id;
     if (useEmbed) {
-      audioEngine.reset();
-      youtubeEmbed.setVolume(state.volume * arrivalGain, state.muted);
-      const initialNow = clock.serverNowMs();
-      const initialPosMs = initialNow !== null ? effectivePositionAt(state.playback, initialNow) : state.playback.positionMs;
-      if (youtubeEmbed.currentTrackId !== track.id) {
-        youtubeEmbed.loadTrack(track, initialPosMs / 1000);
-        set({ playheadSec: initialPosMs / 1000, durationSec: track.durationSec ?? 0 });
-      }
+      audioEngine.standDown(plan);
+      if (changed) youtubeEmbed.loadTrack(track, startPosMs / 1000, plan);
     } else {
-      youtubeEmbed.reset();
-      if (audioEngine.currentTrackId !== track.id) {
-        audioEngine.loadTrack(track, state.crossfadeSec);
-        const initialNow = clock.serverNowMs();
-        const initialPosMs = initialNow !== null ? effectivePositionAt(state.playback, initialNow) : state.playback.positionMs;
-        set({ playheadSec: initialPosMs / 1000, durationSec: track.durationSec ?? 0 });
-      }
-
-      // Preload next track for smooth crossfade on native audio sources
-      const nextIdx = state.queue.index + 1;
-      const nextTrack = nextIdx >= 0 && nextIdx < state.queue.items.length ? state.queue.items[nextIdx] : null;
-      audioEngine.preloadNext(nextTrack && !isEmbedTrack(nextTrack, state.youtubeMode) ? nextTrack : null);
+      youtubeEmbed.standDown(plan);
+      if (changed) audioEngine.loadTrack(track, plan);
     }
+    if (changed) {
+      toldPrepared = null;
+      set({ playheadSec: startPosMs / 1000, durationSec: track.durationSec ?? 0 });
+    }
+
+    // Have the next song loaded and waiting before anyone needs it.
+    const next = upNext(state);
+    const nextIsEmbed = isEmbedTrack(next, state.youtubeMode);
+    if (useEmbed || nextIsEmbed) youtubeEmbed.prepare(nextIsEmbed ? next : null);
+    if (!useEmbed) audioEngine.preloadNext(next && !nextIsEmbed ? next : null);
 
     // Fetch lyrics when the track changes
     if (lastFetchedLyricsTrackId !== track.id) {
@@ -481,7 +513,9 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     if (state.autoplayBlocked) return;
 
     const waitMs = msUntilAnchor(state.playback, serverNow);
-    if (waitMs > 20) {
+    // Players take a moment from being told to start until they do, so tell them that much sooner.
+    const headStartMs = useEmbed ? youtubeEmbed.startLagMs : 0;
+    if (waitMs - headStartMs > 20) {
       const key = `${state.playback.seq}:${state.playback.anchorMs}`;
       if (pendingAnchorKey === key && anchorTimer) return;
       pendingAnchorKey = key;
@@ -504,12 +538,12 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
             });
           }
         }
-      }, waitMs);
+      }, waitMs - headStartMs);
       return;
     }
 
     if (useEmbed) {
-      if (youtubeEmbed.isPaused) {
+      if (youtubeEmbed.isPaused && !youtubeEmbed.isStarting) {
         if (Math.abs(youtubeEmbed.currentTimeSec * 1000 - targetMs) > 750) {
           youtubeEmbed.seekToSec(targetMs / 1000);
         }
