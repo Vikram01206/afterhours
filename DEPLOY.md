@@ -28,11 +28,11 @@ Because **Vercel Serverless** does not keep persistent WebSockets (`ws`) or loca
 
 ## Step 2 — Deploy Frontend on Vercel
 1. On [vercel.com](https://vercel.com), click **Add New → Project** and select the repo.
-2. Set **Root Directory** to `web`.
+2. Leave **Root Directory** empty (the repo root). `vercel.json` there builds only the website; the server runs on Railway. Setting it to `web` works too.
 3. Add Environment Variables:
    - `VITE_API_URL` = `https://your-backend-url` *(no trailing slash)*
    - `VITE_WS_URL` = `wss://your-backend-url` *(no trailing slash)*
-4. Deploy! `web/vercel.json` handles SPA rewrites so `/room/AFT-884` works on refresh.
+4. Deploy! `vercel.json` sends every address to the app, so opening `/room/482913` directly or refreshing it works.
 
 ## Step 3 — Lock Down CORS on Backend
 Set on your Render / Railway service:
