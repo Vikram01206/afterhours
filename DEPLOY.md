@@ -5,7 +5,7 @@ The website talks to the server by a shared protocol. Put the new server up firs
 
 People in a room during a server deploy are put back by themselves and the song carries on.
 
-**Railway is not connected to GitHub.** Pushing to `main` updates the website on Vercel and nothing else. The server changes only when it is deployed from the command line, or after connecting the repo in Railway under afterhours-server, Settings, Source. Until then the new site runs on the old server: everything old works, and the newer buttons stay hidden.
+**One push to `main` updates both**: Vercel builds the website and Railway builds the server from `server/Dockerfile`. They do not finish together, and Railway sometimes pauses deploys on free and trial plans. Until the server catches up, the new site runs on the old one: everything old works, and the newer buttons stay hidden. To see whether the server is up to date, compare the commit on Railway's Deployments tab with the newest one on GitHub.
 
 ## Keep the data
 Rooms, chat and uploaded songs live in the server's data folder. **On Railway that folder is wiped on every deploy unless a volume is mounted at `/data`** and `AFTERHOURS_DATA_DIR=/data` is set. Uploads can go to Cloudflare R2 instead (see `server/src/storage/adapter.ts`).
