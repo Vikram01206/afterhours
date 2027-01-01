@@ -302,7 +302,7 @@ class YouTubeEmbedController {
           onError: (e) => {
             if (deck.player !== player) return;
             const refused = e.data === 100 || e.data === 101 || e.data === 150;
-            deck.error = refused ? 'This one only plays on YouTube. Looking for another copy.' : 'This song would not load. Try another one.';
+            deck.error = refused ? 'This one only plays on YouTube itself.' : 'This song would not load. Try another one.';
             if (deck === this.front) this.onStatusChange?.('error', deck.error);
             // Also for a song that is only getting ready, so it is sorted out before its turn.
             if (refused && deck.trackId) this.onRefused?.(deck.trackId);

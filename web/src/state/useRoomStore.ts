@@ -15,6 +15,7 @@ import {
   type DoodleStroke,
   type JoinRoomResponse,
   addAnchor,
+  copiesOf,
   type ChatSeen,
   type LyricAnchor,
   type LyricPin,
@@ -418,8 +419,39 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
   };
   // The owner only allows this one on YouTube itself. The server puts another copy on for everyone.
   youtubeEmbed.onRefused = (trackId) => {
-    if (get().seen) sendFrame({ type: 'track.broken', trackId });
+    const s = get();
+    const isOn = s.playback.track?.id === trackId;
+    if (isOn && (s.seen || s.you?.isHost)) set({ audioError: 'Finding a copy of this one that plays here.' });
+    if (s.seen) sendFrame({ type: 'track.broken', trackId });
+    else if (isOn) void replaceRefused(s.playback.track!);
   };
+
+  /** Songs already dealt with, so one that fails twice does not go round in circles. */
+  const refused = new Set<string>();
+
+  /**
+   * The same for a server too old to do it: the host's browser looks for another copy and puts
+   * it on for everyone, or moves on. Only the host, so that ten people do not all do it at once.
+   */
+  async function replaceRefused(track: UnifiedTrack): Promise<void> {
+    if (!get().you?.isHost || refused.has(track.id)) return;
+    refused.add(track.id);
+    const found = await get()
+      .searchTracks(`${track.title} ${track.artist.split(',')[0]}`)
+      .catch(() => []);
+    const copy = copiesOf(track, found).find((t) => !refused.has(t.id) && t.durationSec);
+    const s = get();
+    if (s.playback.track?.id !== track.id) return;
+    if (copy) {
+      sendFrame({ type: 'control', action: 'setTrack', track: copy, isPlaying: true });
+      return;
+    }
+    if (s.queue.index + 1 < s.queue.items.length) {
+      s.pushToast({ title: `Skipped ${track.title}`, subtitle: 'It only plays on YouTube itself' });
+      sendFrame({ type: 'control', action: 'next', trackId: track.id });
+    } else set({ audioError: 'This one only plays on YouTube itself. Pick another song.' });
+  }
+
   youtubeEmbed.onAutoplayBlocked = () => {
     const s = get();
     if (isEmbedTrack(s.playback.track, s.youtubeMode) && s.playback.isPlaying && !s.locallyPaused) {

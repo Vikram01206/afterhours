@@ -1,4 +1,4 @@
-import type { TrackSource, UnifiedTrack } from '@afterhours/shared';
+import { copiesOf, type TrackSource, type UnifiedTrack } from '@afterhours/shared';
 import { AddonProvider, loadAddonsFromEnv } from './addon.js';
 import { ArchiveProvider } from './archive.js';
 import { AudiusProvider } from './audius.js';
@@ -6,8 +6,7 @@ import { InnerTubeProvider, type SongNeighbours } from './innertube.js';
 import { ItunesProvider } from './itunes.js';
 import { YoutubeDataProvider } from './youtubeData.js';
 import type { ResolvedStream, StreamOptions, StreamProvider } from './types.js';
-import { bestMatch } from '../reco/engine.js';
-import { baseTitle, isNotASong, norm, primaryArtist, similarity, songKey, variantsOf } from '../reco/text.js';
+import { baseTitle, isNotASong, norm, primaryArtist, songKey, variantsOf } from '../reco/text.js';
 
 export type StreamableSource = Exclude<TrackSource, 'upload'>;
 
@@ -85,6 +84,8 @@ export class ProviderRegistry {
   readonly youtubeData = new YoutubeDataProvider();
   readonly youtube = new InnerTubeProvider();
   readonly addon = new AddonProvider(loadAddonsFromEnv());
+  /** Copies that stood in for a blocked song, so next time it is swapped before anyone hears a gap. */
+  private readonly copies = new Map<string, UnifiedTrack>();
   private readonly embeddable = new Map<string, { ok: boolean; untilMs: number }>();
   private readonly youtubeFallbackCache = new Map<string, { target: StreamableSource; id: string; expiresAtMs: number }>();
 
@@ -256,6 +257,7 @@ export class ProviderRegistry {
   async canPlayHere(track: UnifiedTrack): Promise<boolean> {
     if (track.source !== 'youtube' || INCLUDE_YOUTUBE_SEARCH) return true;
     const id = track.sourceTrackId;
+    if (this.copies.has(track.id)) return false;
     const known = this.embeddable.get(id);
     if (known && known.untilMs > Date.now()) return known.ok;
     let ok = true;
@@ -273,17 +275,30 @@ export class ProviderRegistry {
     return ok;
   }
 
-  /** The same song from somewhere it is allowed to play, or null. */
+  /**
+   * The same recording from somewhere it is allowed to play, or null. When a label blocks the
+   * catalogue version, the artist's own ordinary upload usually still plays.
+   */
   async anotherCopy(track: UnifiedTrack, not: ReadonlySet<string>): Promise<UnifiedTrack | null> {
-    const title = baseTitle(track.title);
-    const found = (await this.search(`${title} ${primaryArtist(track.artist)}`, { sources: ['youtube', 'audius'] }).catch(() => []))
-      .filter((t) => t.id !== track.id && !not.has(t.id) && t.durationSec && !isNotASong(t.title, t.durationSec));
-    const best = bestMatch(track, found);
-    // Uploads are often credited to whoever uploaded them, so a clear match by name will do.
-    const byName = found.filter((t) => t !== best && similarity(title, baseTitle(t.title)) >= 0.6);
-    const tries = [...(best ? [best] : []), ...byName].slice(0, 4);
+    const before = this.copies.get(track.id);
+    if (before && !not.has(before.id)) return before;
+    const query = `${baseTitle(track.title)} ${primaryArtist(track.artist)}`;
+    const [songs, videos] = await Promise.all([
+      this.search(query, { sources: ['youtube', 'audius'] }).catch(() => []),
+      this.youtube.searchVideos(query).catch(() => []),
+    ]);
+    const label = (t: UnifiedTrack) => (INCLUDE_YOUTUBE_SEARCH ? t : { ...t, formatLabel: 'YouTube · Synced' });
+    const tries = copiesOf(track, [...songs, ...videos.map(label)])
+      .filter((t) => !not.has(t.id) && t.durationSec)
+      .slice(0, 4);
     const playable = await Promise.all(tries.map((t) => this.canPlayHere(t)));
-    return tries.find((_, i) => playable[i]) ?? null;
+    const copy = tries.find((_, n) => playable[n]);
+    // Ordinary uploads have messy titles and wide pictures. It is the same song, so it keeps its own.
+    if (!copy) return null;
+    const swap = { ...copy, title: track.title, artist: track.artist, album: track.album, artworkUrl: track.artworkUrl ?? copy.artworkUrl };
+    if (this.copies.size > 500) this.copies.clear();
+    this.copies.set(track.id, swap);
+    return swap;
   }
 
   /** Songs that go with a YouTube song, labelled the way this server plays them. */

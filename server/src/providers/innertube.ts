@@ -145,7 +145,13 @@ export class InnerTubeProvider implements StreamProvider {
       // Fallback below
     }
 
-    const general = await yt.search(trimmed, { type: 'video' });
+    return this.searchVideos(trimmed);
+  }
+
+  /** Ordinary uploads rather than songs from the music catalogue. */
+  async searchVideos(query: string): Promise<UnifiedTrack[]> {
+    const yt = await this.getClient();
+    const general = await yt.search(query, { type: 'video' });
     return (general.videos ?? [])
       .slice(0, 14)
       .map((v): UnifiedTrack | null => {
