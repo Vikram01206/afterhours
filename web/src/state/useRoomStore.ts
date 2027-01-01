@@ -6,7 +6,6 @@ import {
   SYNC_CONSTANTS,
   ServerClock,
   effectivePositionAt,
-  isStreamableTrackSource,
   msUntilAnchor,
   type AuthResponse,
   type AuthUser,
@@ -31,6 +30,7 @@ import { audioEngine, type SyncTelemetry } from '../audio/engine';
 import { youtubeEmbed } from '../audio/youtubeEmbed';
 import { ambientBed, type AmbientMode } from '../audio/ambient';
 import { apiUrl, wsUrl } from '../config';
+import { usePrefs } from '../lib/prefs';
 
 function isEmbedTrack(track: UnifiedTrack | null | undefined, youtubeMode: 'stream' | 'embed'): boolean {
   return Boolean(track && track.source === 'youtube' && youtubeMode === 'embed');
@@ -54,7 +54,9 @@ export interface LiveReaction {
   id: string;
   symbol: string;
   by: string;
-  xPercent: number;
+  memberId: string;
+  /** Sideways drift in pixels, so a burst fans out. */
+  drift: number;
 }
 
 export interface LiveToast {
@@ -145,11 +147,9 @@ export interface RoomStoreState {
   lyricOffsetSec: number;
   setLyricOffsetSec: (sec: number) => void;
 
-  // Related Suggestions (user-triggered only — never auto-played)
-  suggestions: UnifiedTrack[];
-  suggestionsLoading: boolean;
-  suggestionsForTrackId: string | null;
-  suggestionsPage: number;
+  // Songs the server thinks fit next, shared by the whole room
+  picks: UnifiedTrack[];
+  picksLoading: boolean;
 
   // Actions
   createRoom: (opts: { name?: string; description?: string; isPublic?: boolean; openAccess?: boolean; password?: string; displayName: string; hostOnlyControl?: boolean; maxMembers?: number }) => Promise<string>;
@@ -185,10 +185,20 @@ export interface RoomStoreState {
   uploadAudio: (file: File) => Promise<UnifiedTrack>;
   deleteUpload: (uploadId: string) => Promise<void>;
   searchTracks: (query: string) => Promise<UnifiedTrack[]>;
-  fetchSuggestions: (track: UnifiedTrack) => Promise<void>;
-  refreshSuggestions: () => Promise<void>;
-  fetchLyricsFor: (track: UnifiedTrack, preferredSource?: string | null) => Promise<void>;
+  refreshPicks: () => void;
+  dismissPick: (trackId: string) => void;
+  fetchLyricsFor: (track: UnifiedTrack, pick?: number) => Promise<void>;
   clearError: () => void;
+}
+
+/** Turned down while someone is walking in, then brought up as the needle lands. */
+let arrivalGain = 1;
+
+export function setArrivalGain(gain: number): void {
+  arrivalGain = gain;
+  const { volume, muted } = useRoomStore.getState();
+  audioEngine.setVolume(volume * gain, muted);
+  youtubeEmbed.setVolume(volume * gain, muted);
 }
 
 const clock = new ServerClock();
@@ -199,7 +209,6 @@ let syncInterval: ReturnType<typeof setInterval> | null = null;
 let anchorTimer: ReturnType<typeof setTimeout> | null = null;
 let wsLoopId = 0;
 let lastFetchedLyricsTrackId: string | null = null;
-let lastFetchedSuggestionsTrackId: string | null = null;
 let pendingAnchorKey: string | null = null;
 const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const drawingTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -251,10 +260,6 @@ async function fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs
   } finally {
     clearTimeout(timer);
   }
-}
-
-export function hasHostToken(code: string): boolean {
-  return Boolean(readHostTokenMap()[code.toUpperCase()]);
 }
 
 function removeHostToken(code: string): void {
@@ -382,7 +387,9 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
   youtubeEmbed.onStatusChange = (status, error) => {
     const s = get();
     if (!isEmbedTrack(s.playback.track, s.youtubeMode)) return;
-    set({ audioStatus: status, audioError: error ?? null });
+    // A slow start can look like the browser blocking sound. Once it plays, it was not blocked,
+    // and leaving the flag up would switch off staying in sync.
+    set({ audioStatus: status, audioError: error ?? null, ...(status === 'playing' ? { autoplayBlocked: false } : {}) });
   };
   youtubeEmbed.onAutoplayBlocked = () => {
     const s = get();
@@ -403,7 +410,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     const useEmbed = isEmbedTrack(track, state.youtubeMode);
     if (useEmbed) {
       audioEngine.reset();
-      youtubeEmbed.setVolume(state.volume, state.muted);
+      youtubeEmbed.setVolume(state.volume * arrivalGain, state.muted);
       const initialNow = clock.serverNowMs();
       const initialPosMs = initialNow !== null ? effectivePositionAt(state.playback, initialNow) : state.playback.positionMs;
       if (youtubeEmbed.currentTrackId !== track.id) {
@@ -425,14 +432,10 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       audioEngine.preloadNext(nextTrack && !isEmbedTrack(nextTrack, state.youtubeMode) ? nextTrack : null);
     }
 
-    // Fetch lyrics & non-autoplaying suggestions when track changes
+    // Fetch lyrics when the track changes
     if (lastFetchedLyricsTrackId !== track.id) {
       lastFetchedLyricsTrackId = track.id;
       void state.fetchLyricsFor(track);
-    }
-    if (isStreamableTrackSource(track.source) && lastFetchedSuggestionsTrackId !== track.id) {
-      lastFetchedSuggestionsTrackId = track.id;
-      void state.fetchSuggestions(track);
     }
 
     if (state.locallyPaused) {
@@ -558,6 +561,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           uploads: r.uploads,
           history: r.history,
           activity: r.activity,
+          picks: r.picks ?? [],
           connection: 'live',
           error: null,
         });
@@ -678,7 +682,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           id: frame.id,
           symbol: frame.symbol,
           by: frame.by,
-          xPercent: 18 + Math.random() * 64,
+          memberId: frame.memberId,
+          drift: Math.round((Math.random() - 0.5) * 120),
         };
         set((s) => ({ reactions: [...s.reactions.slice(-12), r] }));
         scheduleTransient(() => {
@@ -740,6 +745,10 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         set((s) => ({ activity: [frame.entry, ...s.activity].slice(0, 60) }));
         return;
       }
+      case 'picks': {
+        set({ picks: frame.picks, picksLoading: frame.loading });
+        return;
+      }
       case 'error': {
         set({ error: frame.message });
         return;
@@ -760,11 +769,13 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     const open = () => {
       if (id !== wsLoopId) return;
       set({ connection: 'connecting' });
+      let opened = false;
       const ws = new WebSocket(wsUrl(`/ws/rooms/${encodeURIComponent(code)}?token=${encodeURIComponent(token)}`));
       socket = ws;
 
       ws.onopen = () => {
         if (id !== wsLoopId) return;
+        opened = true;
         backoff = 800;
         set({ connection: 'live', error: null });
         // Fast staggered 6-sample NTP burst calibrates initial clock offset within <500ms
@@ -791,6 +802,18 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         socket = null;
         clock.reset();
         set({ connection: 'connecting', clockSynced: false });
+        if (!opened) {
+          // Turned away rather than cut off? Then trying again forever will not help.
+          void fetch(apiUrl(`/api/rooms/${encodeURIComponent(code)}/session`), { headers: { Authorization: `Bearer ${token}` } })
+            .then((res) => {
+              if (id !== wsLoopId || (res.status !== 401 && res.status !== 404)) return;
+              get().leaveRoom();
+              set({ error: 'Your place in this room has run out. Go in again to carry on.' });
+            })
+            .catch(() => {
+              // The server is still away, so keep trying
+            });
+        }
         reconnectTimer = setTimeout(open, backoff);
         backoff = Math.min(backoff * 1.8, 12_000);
       };
@@ -814,7 +837,6 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     }
     clock.reset();
     lastFetchedLyricsTrackId = null;
-    lastFetchedSuggestionsTrackId = null;
     set({
       displayName,
       code: data.code,
@@ -843,6 +865,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       uploads: data.room.uploads,
       history: data.room.history,
       activity: data.room.activity,
+      picks: data.room.picks ?? [],
+      picksLoading: false,
       error: null,
       locallyPaused: false,
       lyrics: null,
@@ -1029,10 +1053,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     lyricOffsetSec: 0,
     setLyricOffsetSec: (sec) => set({ lyricOffsetSec: sec }),
 
-    suggestions: [],
-    suggestionsLoading: false,
-    suggestionsForTrackId: null,
-    suggestionsPage: 0,
+    picks: [],
+    picksLoading: false,
 
     createRoom: async (opts) => {
       const token = get().authToken;
@@ -1206,7 +1228,6 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         // Ignore
       }
       lastFetchedLyricsTrackId = null;
-      lastFetchedSuggestionsTrackId = null;
       set({
         code: null,
         roomName: '',
@@ -1218,10 +1239,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         maxMembers: 12,
         doodleLocked: false,
         autoplayEnabled: false,
-        suggestions: [],
-        suggestionsLoading: false,
-        suggestionsForTrackId: null,
-        suggestionsPage: 0,
+        picks: [],
+        picksLoading: false,
         token: null,
         you: null,
         members: [],
@@ -1249,7 +1268,11 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       });
     },
 
-    sendControl: (action) => sendFrame({ type: 'control', ...action }),
+    sendControl: (action) => {
+      const current = get().playback.track;
+      if (action.action === 'next' && current) sendFrame({ type: 'control', ...action, trackId: current.id });
+      else sendFrame({ type: 'control', ...action });
+    },
 
     togglePlayLocalOrRoom: () => {
       const s = get();
@@ -1315,8 +1338,8 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
     setVolume: (vol, muted) => {
       const nextMuted = muted ?? get().muted;
-      audioEngine.setVolume(vol, nextMuted);
-      youtubeEmbed.setVolume(vol, nextMuted);
+      audioEngine.setVolume(vol * arrivalGain, nextMuted);
+      youtubeEmbed.setVolume(vol * arrivalGain, nextMuted);
       set({ volume: vol, muted: nextMuted });
     },
 
@@ -1328,7 +1351,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
     nominateTrack: (track) => {
       sendFrame({ type: 'vote.nominate', track });
-      get().pushToast({ title: 'Nominated for vote', subtitle: track.title, tone: 'brass' });
+      get().pushToast({ title: 'Put to a vote', subtitle: track.title, tone: 'brass' });
     },
     toggleVote: (candidateId) => sendFrame({ type: 'vote.toggle', candidateId }),
     removeCandidate: (candidateId) => sendFrame({ type: 'vote.remove', candidateId }),
@@ -1392,7 +1415,12 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
     searchTracks: async (query) => {
       if (!query.trim()) return [];
-      const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(query.trim())}`));
+      const prefs = usePrefs.getState();
+      const sources = prefs.sources.filter((s) => s.on).map((s) => s.id);
+      // Add-ons are set up on the server, so they are always included.
+      const params = new URLSearchParams({ q: query.trim(), sources: ['addon', ...sources].join(',') });
+      if (prefs.quality === 'best') params.set('quality', 'lossless');
+      const res = await fetch(apiUrl(`/api/search?${params.toString()}`));
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { message?: string } | null;
         throw new Error(body?.message ?? 'Search failed');
@@ -1401,87 +1429,18 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
       return data.tracks;
     },
 
-    fetchSuggestions: async (track) => {
-      if (!isStreamableTrackSource(track.source)) return;
-      set({ suggestionsLoading: true, suggestionsForTrackId: track.id, suggestionsPage: 0 });
-      try {
-        const hint = track.source === 'youtube'
-          ? `?${new URLSearchParams({ title: track.title, artist: track.artist }).toString()}`
-          : '';
-        const res = await fetch(apiUrl(`/api/related/${track.source}/${encodeURIComponent(track.sourceTrackId)}${hint}`));
-        if (!res.ok) throw new Error('Suggestions unavailable');
-        const data = (await res.json()) as { tracks: UnifiedTrack[] };
-        if (get().suggestionsForTrackId === track.id) {
-          set({ suggestions: data.tracks ?? [], suggestionsLoading: false, suggestionsPage: 0 });
-        }
-      } catch {
-        if (get().suggestionsForTrackId === track.id) {
-          set({ suggestionsLoading: false });
-        }
-      }
-    },
+    refreshPicks: () => sendFrame({ type: 'picks.refresh' }),
+    dismissPick: (trackId) => sendFrame({ type: 'picks.dismiss', trackId }),
 
-    refreshSuggestions: async () => {
-      const state = get();
-      const { suggestions, suggestionsPage, playback, history, queue } = state;
-      const queuedIds = new Set([
-        ...(playback.track ? [playback.track.id] : []),
-        ...queue.items.slice(Math.max(0, queue.index + 1)).map((t) => t.id),
-      ]);
-      const filtered = suggestions.filter((t) => !queuedIds.has(t.id));
-      const pageSize = 5;
-
-      if ((suggestionsPage + 1) * pageSize < filtered.length) {
-        set({ suggestionsPage: suggestionsPage + 1 });
-        return;
-      }
-
-      const candidateSeed =
-        filtered.find((t) => isStreamableTrackSource(t.source) && t.id !== state.suggestionsForTrackId) ??
-        (playback.track && isStreamableTrackSource(playback.track.source) ? playback.track : null) ??
-        history.map((h) => h.track).find((t) => isStreamableTrackSource(t.source)) ??
-        queue.items.find((t) => isStreamableTrackSource(t.source)) ??
-        null;
-
-      if (!candidateSeed || !isStreamableTrackSource(candidateSeed.source)) {
-        set({ suggestionsPage: 0 });
-        return;
-      }
-
-      set({ suggestionsLoading: true });
-      try {
-        const hint = candidateSeed.source === 'youtube'
-          ? `?${new URLSearchParams({ title: candidateSeed.title, artist: candidateSeed.artist }).toString()}`
-          : '';
-        const res = await fetch(
-          apiUrl(`/api/related/${candidateSeed.source}/${encodeURIComponent(candidateSeed.sourceTrackId)}${hint}`),
-        );
-        if (!res.ok) throw new Error('Suggestions unavailable');
-        const data = (await res.json()) as { tracks: UnifiedTrack[] };
-        const incoming = data.tracks ?? [];
-        if (incoming.length > 0) {
-          set({
-            suggestions: incoming,
-            suggestionsForTrackId: candidateSeed.id,
-            suggestionsPage: 0,
-            suggestionsLoading: false,
-          });
-        } else {
-          set({ suggestionsPage: 0, suggestionsLoading: false });
-        }
-      } catch {
-        set({ suggestionsPage: 0, suggestionsLoading: false });
-      }
-    },
-
-    fetchLyricsFor: async (track, preferredSource) => {
+    fetchLyricsFor: async (track, pick = 0) => {
       set({ lyricsLoading: true, lyricOffsetSec: 0 });
       try {
         const q = new URLSearchParams({
           title: track.title,
           artist: track.artist,
           ...(track.durationSec ? { durationSec: String(Math.round(track.durationSec)) } : {}),
-          ...(preferredSource ? { source: preferredSource } : {}),
+          ...(pick > 0 ? { pick: String(pick) } : {}),
+          ...(usePrefs.getState().lyricScript === 'latin' ? { script: 'latin' } : {}),
         });
         const res = await fetch(apiUrl(`/api/lyrics?${q.toString()}`));
         if (!res.ok) throw new Error('Lyrics unavailable');

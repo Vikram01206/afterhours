@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import Fastify from 'fastify';
+import Fastify, { type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
@@ -19,12 +19,16 @@ import { createStorageFromEnv, parseHttpRange } from './storage/adapter.js';
 import { ProviderRegistry } from './providers/registry.js';
 import { LyricsService } from './lyrics/service.js';
 import { RoomManager } from './rooms/manager.js';
+import { RecoEngine } from './reco/engine.js';
+import { DeezerSimilarMusic } from './reco/similar.js';
+import { audioLabel } from './audioLabel.js';
 import { generateAuthToken, hashSessionToken, makeUserRecord, verifyPassword } from './auth.js';
 import {
   RateLimiter,
   sniffAudioMagic,
   sniffImageMagic,
   validatePublicHttpUrl,
+  visitorAddress,
 } from './security.js';
 
 const PORT = Number(process.env.PORT || 4000);
@@ -126,7 +130,15 @@ async function bootApp(): Promise<void> {
   const { storage, kind: storageMode } = createStorageFromEnv(UPLOAD_ROOT);
   const providers = new ProviderRegistry();
   const lyrics = new LyricsService(store);
-  const rooms = new RoomManager(store, storage, providers);
+  const reco = new RecoEngine(new DeezerSimilarMusic(), {
+    related: async (track) =>
+      isStreamableTrackSource(track.source)
+        ? providers.getRelated(track.source, track.sourceTrackId, { title: track.title, artist: track.artist })
+        : [],
+    // Archive.org search is slow and rarely has the named song, so matching skips it.
+    search: (query) => providers.search(query, { sources: ['addon', 'youtube', 'audius'] }),
+  });
+  const rooms = new RoomManager(store, storage, providers, reco);
   const limiter = new RateLimiter();
 
   await app.register(cors, {
@@ -222,6 +234,20 @@ async function bootApp(): Promise<void> {
     return { ok: true };
   });
 
+  // Six digits are easy to say and also easy to guess, so wrong codes run out quickly.
+  // Right codes never count, and one person's misses never lock out anybody else.
+  const MISS_LIMIT = 12;
+  const MISS_WINDOW_MS = 10 * 60_000;
+  const misses = new Map<string, number[]>();
+  const recentMisses = (ip: string) => (misses.get(ip) ?? []).filter((t) => Date.now() - t < MISS_WINDOW_MS);
+  const tooManyMisses = (ip: string) => recentMisses(ip).length >= MISS_LIMIT;
+  const noteMiss = (ip: string) => {
+    if (misses.size > 5000) for (const key of misses.keys()) if (recentMisses(key).length === 0) misses.delete(key);
+    misses.set(ip, [...recentMisses(ip), Date.now()]);
+  };
+  const visitor = (req: FastifyRequest) => visitorAddress(req.raw.socket.remoteAddress, req.headers);
+  const LOCKED_OUT = { error: 'too_many_tries', message: 'Too many wrong codes. Wait ten minutes, or ask for the link.' };
+
   // ── Rooms CRUD & History ───────────────────────────────────────────────
   app.get('/api/rooms', async (req) => {
     const auth = getAuthUser(req.headers.authorization);
@@ -266,8 +292,12 @@ async function bootApp(): Promise<void> {
     if (!limiter.allow(`getroom:${req.ip}`, 60, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
+    if (tooManyMisses(visitor(req))) return reply.code(429).send(LOCKED_OUT);
     const room = rooms.getRoom(req.params.code);
-    if (!room) return reply.code(404).send({ error: 'not_found', message: 'Room not found.' });
+    if (!room) {
+      noteMiss(visitor(req));
+      return reply.code(404).send({ error: 'not_found', message: 'Room not found.' });
+    }
     const auth = getAuthUser(req.headers.authorization);
     const roomToken = String(req.headers['x-room-token'] ?? '').trim() || null;
     if (!rooms.canViewRoom(room, { userId: auth?.user?.id ?? null, roomToken })) {
@@ -353,12 +383,14 @@ async function bootApp(): Promise<void> {
     if (!limiter.allow(`join:${req.ip}`, 40, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited', message: 'Too many join attempts.' });
     }
+    if (tooManyMisses(visitor(req))) return reply.code(429).send(LOCKED_OUT);
     const parsed = joinRoomSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input', message: 'Please enter a valid display name.' });
     try {
       return await rooms.joinRoom(req.params.code, parsed.data.displayName, { password: parsed.data.password });
     } catch (err) {
       const typed = err as { statusCode?: number; code?: string };
+      if (typed.code === 'not_found' || typed.code === 'invalid_password') noteMiss(visitor(req));
       const code = typed.statusCode ?? 400;
       return reply.code(code).send({
         error: typed.code ?? 'join_failed',
@@ -368,14 +400,18 @@ async function bootApp(): Promise<void> {
   });
 
   // ── Search & Related ────────────────────────────────────────────────────
-  app.get<{ Querystring: { q?: string } }>('/api/search', async (req, reply) => {
+  app.get<{ Querystring: { q?: string; sources?: string; quality?: string } }>('/api/search', async (req, reply) => {
     if (!limiter.allow(`search:${req.ip}`, 30, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited', message: 'Slow down searches slightly.' });
     }
     const q = (req.query.q ?? '').trim().slice(0, 140);
     if (!q) return { tracks: [] };
     try {
-      const tracks = await providers.search(q);
+      const sources = req.query.sources?.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 8);
+      const tracks = await providers.search(q, {
+        sources: sources?.length ? sources : undefined,
+        preferLossless: req.query.quality === 'lossless',
+      });
       return { tracks };
     } catch (err) {
       return reply.code(502).send({ error: 'search_failed', message: err instanceof Error ? err.message : 'Search failed' });
@@ -397,7 +433,7 @@ async function bootApp(): Promise<void> {
   });
 
   // ── Proxied Streaming (zero CORS, HTTP Range pass-through, 403 retry) ───
-  app.get<{ Params: { source: string; id: string }; Querystring: { title?: string; artist?: string } }>('/api/stream/:source/:id', async (req, reply) => {
+  app.get<{ Params: { source: string; id: string }; Querystring: { title?: string; artist?: string; quality?: string } }>('/api/stream/:source/:id', async (req, reply) => {
     const source = asStreamableSource(req.params.source);
     const { id } = req.params;
     if (!source) {
@@ -408,9 +444,14 @@ async function bootApp(): Promise<void> {
     }
 
     const hint = { title: req.query.title?.slice(0, 120), artist: req.query.artist?.slice(0, 120) };
+    // Stop pulling a song from its source once the listener has gone.
+    const upstreamAbort = new AbortController();
+    reply.raw.once('close', () => upstreamAbort.abort());
     try {
       const attempt = async () => {
-        const resolved = await providers.resolveStream(source, id, undefined, hint);
+        const resolved = await providers.resolveStream(source, id, undefined, hint, {
+          lossless: req.query.quality === 'lossless',
+        });
         const safeTarget = await validatePublicHttpUrl(resolved.url);
         if (!safeTarget) {
           throw new Error('Upstream stream target rejected by security policy');
@@ -419,11 +460,18 @@ async function bootApp(): Promise<void> {
           ...(resolved.headers ?? {}),
         };
         if (req.headers.range) upstreamHeaders.Range = String(req.headers.range);
-        const upstream = await fetch(safeTarget.toString(), {
-          headers: upstreamHeaders,
-          signal: AbortSignal.timeout(15_000),
-        });
-        return { resolved, upstream };
+        // The time limit covers connecting only. A browser stops reading once its buffer is
+        // full, so a limit on the whole response would cut songs off part way.
+        const connectTimer = setTimeout(() => upstreamAbort.abort(new Error('Stream source took too long to answer')), 15_000);
+        try {
+          const upstream = await fetch(safeTarget.toString(), {
+            headers: upstreamHeaders,
+            signal: upstreamAbort.signal,
+          });
+          return { resolved, upstream };
+        } finally {
+          clearTimeout(connectTimer);
+        }
       };
 
       let { resolved, upstream } = await attempt();
@@ -451,7 +499,10 @@ async function bootApp(): Promise<void> {
       reply.header('Cache-Control', 'no-store');
 
       if (!upstream.body) return reply.send();
-      return reply.send(Readable.fromWeb(upstream.body as never));
+      const body = Readable.fromWeb(upstream.body as never);
+      // Aborting above ends this stream with an error that nobody needs to hear about.
+      body.on('error', () => reply.raw.destroy());
+      return reply.send(body);
     } catch (err) {
       return reply.code(502).send({ error: 'stream_failed', message: err instanceof Error ? err.message : 'Unable to resolve stream' });
     }
@@ -497,7 +548,7 @@ async function bootApp(): Promise<void> {
   });
 
   // ── Lyrics Proxy (server-side race, 12h SQLite cache) ───────────────────
-  app.get<{ Querystring: { title?: string; artist?: string; durationSec?: string; source?: string } }>(
+  app.get<{ Querystring: { title?: string; artist?: string; durationSec?: string; source?: string; script?: string; pick?: string } }>(
     '/api/lyrics',
     async (req, reply) => {
       if (!limiter.allow(`lyrics:${req.ip}`, 40, 60_000)) {
@@ -510,6 +561,8 @@ async function bootApp(): Promise<void> {
         artist: (req.query.artist ?? '').trim().slice(0, 160),
         durationSec: req.query.durationSec ? Number(req.query.durationSec) : null,
         preferredSource: req.query.source ?? null,
+        script: req.query.script ?? null,
+        pick: Math.min(5, Math.max(0, Math.trunc(Number(req.query.pick) || 0))),
       });
       return payload;
     },
@@ -552,6 +605,7 @@ async function bootApp(): Promise<void> {
       let album: string | null = null;
       let durationSec: number | null = null;
       let artworkKey: string | null = null;
+      let formatLabel = detected.formatLabel;
 
       const uploadId = randomUUID();
       const storageKey = `uploads/${auth.room.code}/${uploadId}${detected.ext}`;
@@ -564,6 +618,7 @@ async function bootApp(): Promise<void> {
         if (meta.format.duration && Number.isFinite(meta.format.duration)) {
           durationSec = Math.round(meta.format.duration * 10) / 10;
         }
+        formatLabel = audioLabel(meta.format, detected.formatLabel);
         const pic = meta.common.picture?.[0];
         if (pic?.data?.length && pic.data.length <= MAX_COVER_BYTES) {
           const picBuf = Buffer.from(pic.data);
@@ -587,7 +642,7 @@ async function bootApp(): Promise<void> {
         album: album ? album.slice(0, 160) : null,
         durationSec,
         mimeType: detected.mimeType,
-        formatLabel: detected.formatLabel,
+        formatLabel,
         sizeBytes,
         storageKey,
         artworkKey,

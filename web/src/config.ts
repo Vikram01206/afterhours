@@ -14,9 +14,11 @@ export function apiUrl(path: string): string {
   return `${API_BASE}${path}`;
 }
 
-export function resolveArtworkUrl(url: string | null | undefined): string | null {
+/** `px` asks for a bigger copy from hosts that put the size in the address. */
+export function resolveArtworkUrl(url: string | null | undefined, px = 226): string | null {
   if (!url) return null;
   if (url.startsWith('/api/')) return apiUrl(url);
+  if (/googleusercontent\.com|ggpht\.com/.test(url)) return url.replace(/=w\d+-h\d+/, `=w${px}-h${px}`);
   return url;
 }
 

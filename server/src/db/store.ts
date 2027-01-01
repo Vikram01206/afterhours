@@ -12,6 +12,7 @@ import type {
   RoomQueue,
   UnifiedTrack,
 } from '@afterhours/shared';
+import type { RoomSignal, SignalKind } from '../reco/engine.js';
 
 export interface StoredRoom {
   code: string;
@@ -47,6 +48,16 @@ export interface StoredUpload {
   artworkKey: string | null;
   uploadedBy: string;
   createdAtMs: number;
+}
+
+/** Someone's place in a room, kept so a restart does not throw everybody out. */
+export interface StoredSession {
+  roomCode: string;
+  tokenHash: string;
+  memberId: string;
+  displayName: string;
+  isHost: boolean;
+  joinedAtMs: number;
 }
 
 function safeJsonParse<T>(raw: string, fallback: T): T {
@@ -88,6 +99,11 @@ export interface RoomStore {
   addHistoryEntry(entry: RoomHistoryEntry, maxKeep?: number): void;
   listHistory(roomCode: string, limit?: number): RoomHistoryEntry[];
   clearHistory(roomCode: string): void;
+  saveSession(session: StoredSession): void;
+  getSession(roomCode: string, tokenHash: string): StoredSession | null;
+  deleteSession(roomCode: string, tokenHash: string): void;
+  addSignal(roomCode: string, signal: RoomSignal, maxKeep?: number): void;
+  listSignals(roomCode: string, limit?: number): RoomSignal[];
 }
 
 export function uploadToUnifiedTrack(upload: StoredUpload): UnifiedTrack {
@@ -102,6 +118,7 @@ export function uploadToUnifiedTrack(upload: StoredUpload): UnifiedTrack {
     artworkUrl: upload.artworkKey ? `/api/uploads/${upload.id}/artwork` : null,
     formatLabel: upload.formatLabel,
     uploadedBy: upload.uploadedBy,
+    losslessLabel: /^(?:FLAC|WAV|ALAC)/.test(upload.formatLabel) ? upload.formatLabel.replace(/ · Upload$/, '') : null,
   };
 }
 
@@ -218,6 +235,29 @@ export class SqliteRoomStore implements RoomStore {
         FOREIGN KEY (room_code) REFERENCES rooms(code) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS room_signals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        room_code TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        artist TEXT NOT NULL,
+        person TEXT,
+        at_ms INTEGER NOT NULL,
+        FOREIGN KEY (room_code) REFERENCES rooms(code) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS room_sessions (
+        token_hash TEXT PRIMARY KEY,
+        room_code TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        is_host INTEGER NOT NULL DEFAULT 0,
+        joined_at_ms INTEGER NOT NULL,
+        FOREIGN KEY (room_code) REFERENCES rooms(code) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_room_sessions_room ON room_sessions(room_code, joined_at_ms DESC);
+      CREATE INDEX IF NOT EXISTS idx_signals_room ON room_signals(room_code, at_ms DESC);
       CREATE INDEX IF NOT EXISTS idx_uploads_room ON room_uploads(room_code, created_at_ms DESC);
       CREATE INDEX IF NOT EXISTS idx_messages_room ON room_messages(room_code, created_at_ms ASC);
       CREATE INDEX IF NOT EXISTS idx_doodles_room ON room_doodles(room_code, created_at_ms ASC);
@@ -667,5 +707,68 @@ export class SqliteRoomStore implements RoomStore {
 
   clearHistory(roomCode: string): void {
     this.db.prepare('DELETE FROM room_history WHERE room_code = ?').run(roomCode);
+  }
+
+  saveSession(s: StoredSession): void {
+    this.db
+      .prepare(
+        `INSERT INTO room_sessions (token_hash, room_code, member_id, display_name, is_host, joined_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(token_hash) DO UPDATE SET is_host = excluded.is_host, display_name = excluded.display_name`,
+      )
+      .run(s.tokenHash, s.roomCode, s.memberId, s.displayName, s.isHost ? 1 : 0, s.joinedAtMs);
+    // Hosts keep their key for as long as the room exists. Guests only need a recent one.
+    this.db
+      .prepare(
+        `DELETE FROM room_sessions WHERE room_code = ? AND is_host = 0 AND token_hash NOT IN (
+          SELECT token_hash FROM room_sessions WHERE room_code = ? ORDER BY joined_at_ms DESC LIMIT 200
+        )`,
+      )
+      .run(s.roomCode, s.roomCode);
+  }
+
+  getSession(roomCode: string, tokenHash: string): StoredSession | null {
+    const r = this.db
+      .prepare('SELECT * FROM room_sessions WHERE room_code = ? AND token_hash = ?')
+      .get(roomCode, tokenHash) as Record<string, unknown> | undefined;
+    if (!r) return null;
+    return {
+      roomCode,
+      tokenHash,
+      memberId: String(r.member_id),
+      displayName: String(r.display_name),
+      isHost: Number(r.is_host) === 1,
+      joinedAtMs: Number(r.joined_at_ms),
+    };
+  }
+
+  deleteSession(roomCode: string, tokenHash: string): void {
+    this.db.prepare('DELETE FROM room_sessions WHERE room_code = ? AND token_hash = ?').run(roomCode, tokenHash);
+  }
+
+  addSignal(roomCode: string, signal: RoomSignal, maxKeep = 600): void {
+    this.db
+      .prepare('INSERT INTO room_signals (room_code, kind, title, artist, person, at_ms) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(roomCode, signal.kind, signal.title, signal.artist, signal.person, signal.atMs);
+    this.db
+      .prepare(
+        `DELETE FROM room_signals WHERE room_code = ? AND id NOT IN (
+          SELECT id FROM room_signals WHERE room_code = ? ORDER BY id DESC LIMIT ?
+        )`,
+      )
+      .run(roomCode, roomCode, maxKeep);
+  }
+
+  listSignals(roomCode: string, limit = 600): RoomSignal[] {
+    const rows = this.db
+      .prepare('SELECT kind, title, artist, person, at_ms FROM room_signals WHERE room_code = ? ORDER BY id DESC LIMIT ?')
+      .all(roomCode, limit) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      kind: String(r.kind) as SignalKind,
+      title: String(r.title),
+      artist: String(r.artist),
+      person: r.person === null ? null : String(r.person),
+      atMs: Number(r.at_ms),
+    }));
   }
 }

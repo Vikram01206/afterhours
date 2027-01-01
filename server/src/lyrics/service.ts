@@ -1,5 +1,8 @@
 import type { LyricsPayload } from '@afterhours/shared';
 import type { RoomStore } from '../db/store.js';
+import { baseTitle, norm, primaryArtist, similarity } from '../reco/text.js';
+import { enrich, inEnglishLetters, plainText } from './compose.js';
+import { indicLanguage, romanise } from './romanise.js';
 
 /**
  * Server-side lyrics race modeled on BitChord's app/src/lyrics/ architecture.
@@ -9,6 +12,38 @@ import type { RoomStore } from '../db/store.js';
  */
 const CACHE_TTL_MS = 12 * 60 * 60_000;
 const FETCH_TIMEOUT_MS = 5000;
+/** Once something usable is in, how long the slower sources get to beat it. */
+const GOOD_ENOUGH_MS = 1600;
+
+interface Wanted {
+  title: string;
+  artists: string[];
+  duration: number | null;
+}
+
+const LANGUAGE_TAG = /\s+-\s+(?:tamil|hindi|telugu|malayalam|kannada|english|punjabi|bengali)(?:\s+version)?\s*$/i;
+
+/** Whether a source's answer is the song that was asked for. Missing details are given the benefit of the doubt. */
+export function isSameSong(got: { title?: string; artist?: string; duration?: number }, want: Wanted): boolean {
+  const close = want.duration && got.duration ? Math.abs(got.duration - want.duration) : null;
+  if (close !== null && close > 12) return false;
+  let title = 1;
+  if (got.title) {
+    // A title in Tamil script has to be compared by sound with one typed in English letters.
+    const a = norm(romanise(baseTitle(got.title)));
+    const b = norm(romanise(baseTitle(want.title)));
+    const squeeze = (s: string) => s.replace(/(.)\1+/g, '$1').replace(/[h\s]/g, '');
+    title = squeeze(a) === squeeze(b) ? 1 : Math.max(similarity(a, b), a.length > 3 && b.length > 3 && (a.startsWith(b) || b.startsWith(a)) ? 0.8 : 0);
+  }
+  if (title < 0.6) return false;
+  if (!got.artist || want.artists.length === 0) return true;
+  const sung = romanise(got.artist);
+  const artist = Math.max(
+    ...want.artists.flatMap((w) => sung.split(/,|&|\/|;| x | feat\.? /i).map((g) => similarity(w, g))),
+  );
+  // Film songs are credited to the composer in one place and the singers in another.
+  return artist >= 0.5 || (title >= 0.95 && close !== null && close <= 3);
+}
 
 const CREDITS = [
   /\s*[([]\s*(feat|ft|featuring|with)\b[^)\]]*[)\]]/gi,
@@ -21,10 +56,6 @@ function cleanTitle(title: string): string {
   let out = title;
   for (const re of CREDITS) out = out.replace(re, ' ');
   return out.replace(/\s+/g, ' ').trim().replace(/[,\-–—]+$/, '').trim() || title.trim();
-}
-
-function cleanArtist(artist: string): string {
-  return artist.replace(/ - Topic$/, '').split(',')[0]?.trim() || artist.trim();
 }
 
 function escapeXml(text: string): string {
@@ -184,73 +215,100 @@ async function fetchText(url: string, headers: Record<string, string> = {}): Pro
 export class LyricsService {
   constructor(private readonly store: RoomStore) {}
 
-  async lookup(params: { title: string; artist: string; durationSec?: number | null; preferredSource?: string | null }): Promise<LyricsPayload> {
-    const title = cleanTitle(params.title);
-    const artist = cleanArtist(params.artist);
-    const duration = params.durationSec ? Math.round(params.durationSec) : null;
-    const cacheKey = `${title.toLowerCase()}::${artist.toLowerCase()}::${duration ?? 0}::${params.preferredSource ?? 'auto'}`;
-
+  async lookup(params: {
+    title: string;
+    artist: string;
+    durationSec?: number | null;
+    preferredSource?: string | null;
+    /** "latin" asks for English letters only. */
+    script?: string | null;
+    /** 0 is the best match. Higher numbers are for when that one had the wrong words. */
+    pick?: number;
+  }): Promise<LyricsPayload> {
+    const want: Wanted = {
+      title: cleanTitle(baseTitle(params.title).replace(LANGUAGE_TAG, '')),
+      artists: [...new Set(params.artist.replace(/ - Topic$/, '').split(/,|&/).map((x) => primaryArtist(x)).filter(Boolean))].slice(0, 4),
+      duration: params.durationSec ? Math.round(params.durationSec) : null,
+    };
+    const latin = params.script === 'latin';
+    const cacheKey = `v3::${norm(want.title)}::${norm(want.artists.join(' '))}::${want.duration ?? 0}::${params.preferredSource ?? 'auto'}::${latin ? 'latin' : 'native'}::${params.pick ?? 0}`;
     const cached = this.store.getCachedLyrics(cacheKey, CACHE_TTL_MS);
     if (cached) return cached;
 
-    const candidates: Array<{ id: string; label: string; run: () => Promise<LyricsPayload | null> }> = [
-      { id: 'lrc-red', label: 'lrc.red (Apple TTML)', run: () => this.fromLrcRed(title, artist, duration) },
-      { id: 'lyrics-plus', label: 'LyricsPlus', run: () => this.fromLyricsPlus(title, artist, duration) },
-      { id: 'unison', label: 'Unison', run: () => this.fromUnison(title, artist, duration) },
-      { id: 'lrclib', label: 'LRCLIB', run: () => this.fromLrcLib(title, artist, duration) },
-      { id: 'kugou', label: 'KuGou', run: () => this.fromKuGou(title, artist, duration) },
-    ];
-
-    if (params.preferredSource) {
-      const target = candidates.find((c) => c.id === params.preferredSource);
-      if (target) {
-        const picked = await target.run();
-        if (picked) {
-          this.store.setCachedLyrics(cacheKey, picked);
-          return picked;
-        }
-      }
+    const winner = await this.best(want, latin, params.pick ?? 0);
+    if (!winner) {
+      return { sourceId: 'none', sourceLabel: 'No lyrics found', wordSynced: false, synced: false, ttml: null, plainText: null };
     }
-
-    // Race all providers concurrently, taking highest-priority word-synced first, else first synced.
-    const settled = await Promise.all(candidates.map((c) => c.run().catch(() => null)));
-    let bestWord: LyricsPayload | null = null;
-    let bestSynced: LyricsPayload | null = null;
-    let bestPlain: LyricsPayload | null = null;
-
-    for (const res of settled) {
-      if (!res) continue;
-      if (res.wordSynced && !bestWord) bestWord = res;
-      else if (res.synced && !bestSynced) bestSynced = res;
-      else if (!bestPlain && (res.plainText || res.ttml)) bestPlain = res;
+    let payload = winner;
+    if (payload.ttml && payload.synced) {
+      const full = enrich(payload.ttml);
+      payload = {
+        ...payload,
+        ttml: latin && full.language ? inEnglishLetters(full.ttml) : full.ttml,
+        language: full.language,
+        estimated: full.estimated,
+      };
     }
-
-    const winner = bestWord ?? bestSynced ?? bestPlain ?? {
-      sourceId: 'none',
-      sourceLabel: 'No lyrics found',
-      wordSynced: false,
-      synced: false,
-      ttml: null,
-      plainText: null,
-    };
-
-    if (winner.sourceId !== 'none') {
-      this.store.setCachedLyrics(cacheKey, winner);
-    }
-    return winner;
+    this.store.setCachedLyrics(cacheKey, payload);
+    return payload;
   }
 
-  private async fromLrcRed(title: string, artist: string, duration: number | null): Promise<LyricsPayload | null> {
-    const q = new URLSearchParams({ q: `${title} ${artist}` });
-    const search = await fetchJson<{ results?: { isrc?: string; title?: string; artist?: string; duration?: number }[] } | { isrc?: string; title?: string; artist?: string; duration?: number }[]>(
-      `https://lrc.red/api/search?${q.toString()}`,
-    );
-    const list = Array.isArray(search) ? search : search?.results ?? [];
-    const hit = list.find((item) => {
-      if (!item.isrc) return false;
-      if (duration && item.duration && Math.abs(item.duration - duration) > 6) return false;
-      return true;
-    }) ?? list[0];
+  /** Ask every source at once and take the best answer that is really this song. */
+  private best(want: Wanted, latin: boolean, pick: number): Promise<LyricsPayload | null> {
+    const first = want.artists[0] ?? '';
+    const second = want.artists[1];
+    const asks: Promise<LyricsPayload | null>[] = [
+      this.fromLrcRed(want),
+      this.fromLyricsPlus(want, first),
+      // Film songs are often filed under a singer rather than the composer
+      ...(second ? [this.fromLyricsPlus(want, second)] : []),
+      this.fromUnison(want.title, first, want.duration),
+      this.fromLrcLib(want),
+      this.fromKuGou(want, first),
+    ];
+
+    return new Promise((resolve) => {
+      const found: LyricsPayload[] = [];
+      let left = asks.length;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const settle = () => {
+        if (timer) clearTimeout(timer);
+        // For an Indian song, its own script beats letters borrowed from English, and then
+        // real word timing beats line timing. In English only the timing matters.
+        const indian = found.some((f) => f.ttml && indicLanguage(plainText(f.ttml)));
+        const score = (f: LyricsPayload) => {
+          const native = f.ttml ? Boolean(indicLanguage(plainText(f.ttml))) : false;
+          return (f.wordSynced ? 30 : f.synced ? 20 : 0) + (indian && native !== latin ? 40 : 0);
+        };
+        // Two sources often carry the same words, and offering those again would not help.
+        const seen = new Set<string>();
+        const different = [...found]
+          .sort((x, y) => score(y) - score(x))
+          .filter((f) => {
+            const start = norm(romanise(plainText(f.ttml ?? ''))).slice(0, 60);
+            return !seen.has(start) && Boolean(seen.add(start));
+          });
+        resolve(different[pick] ?? null);
+      };
+      for (const ask of asks) {
+        void ask
+          .catch(() => null)
+          .then((res) => {
+            if (res?.ttml) found.push(res);
+            left--;
+            if (left === 0) settle();
+            else if (pick === 0 && res?.synced && !timer) timer = setTimeout(settle, GOOD_ENOUGH_MS);
+          });
+      }
+    });
+  }
+
+  private async fromLrcRed(want: Wanted): Promise<LyricsPayload | null> {
+    type Hit = { isrc?: string; title?: string; artist?: string; duration?: number };
+    const q = new URLSearchParams({ q: `${want.title} ${want.artists[0] ?? ''}`.trim() });
+    const search = await fetchJson<{ results?: Hit[] } | Hit[]>(`https://lrc.red/api/search?${q.toString()}`);
+    const list = Array.isArray(search) ? search : (search?.results ?? []);
+    const hit = list.find((item) => item.isrc && isSameSong(item, want));
     if (!hit?.isrc) return null;
     const ttml = await fetchText(`https://lrc.red/s/${encodeURIComponent(hit.isrc)}.ttml`);
     if (!ttml || !ttml.includes('<tt')) return null;
@@ -265,15 +323,18 @@ export class LyricsService {
     };
   }
 
-  private async fromLyricsPlus(title: string, artist: string, duration: number | null): Promise<LyricsPayload | null> {
+  private async fromLyricsPlus(want: Wanted, artist: string): Promise<LyricsPayload | null> {
+    const { title, duration } = want;
     const q = new URLSearchParams({ title, artist, ...(duration ? { duration: String(duration) } : {}) });
     const mirrors = ['https://lyricsplus.prjktla.my.id/v2/lyrics/get', 'https://lyricsplus.binimum.org/v2/lyrics/get'];
     for (const base of mirrors) {
       const data = await fetchJson<{
         type?: string;
+        metadata?: { title?: string; artist?: string };
         lyrics?: { time?: number; duration?: number; text?: string; syllabus?: { time?: number; duration?: number; text?: string }[] }[];
       }>(`${base}?${q.toString()}`);
       if (!data?.lyrics?.length) continue;
+      if (!isSameSong({ title: data.metadata?.title, artist: data.metadata?.artist }, want)) return null;
       const isWord = data.type === 'Word' || data.lyrics.some((l) => (l.syllabus?.length ?? 0) > 1);
       const body = data.lyrics
         .map((line) => {
@@ -326,10 +387,8 @@ export class LyricsService {
     return null;
   }
 
-  private async fromLrcLib(title: string, artist: string, duration: number | null): Promise<LyricsPayload | null> {
-    const q = new URLSearchParams({ track_name: title, artist_name: artist, ...(duration ? { duration: String(duration) } : {}) });
-    const direct = await fetchJson<{ syncedLyrics?: string; plainLyrics?: string }>(`https://lrclib.net/api/get?${q.toString()}`);
-    const chosen = direct ?? (await this.searchLrcLib(title, artist, duration));
+  private async fromLrcLib(want: Wanted): Promise<LyricsPayload | null> {
+    const chosen = await this.searchLrcLib(want);
     if (!chosen) return null;
     if (chosen.syncedLyrics) {
       const parsed = parseLrcToTtml(chosen.syncedLyrics);
@@ -357,19 +416,22 @@ export class LyricsService {
     return null;
   }
 
-  private async searchLrcLib(title: string, artist: string, duration: number | null): Promise<{ syncedLyrics?: string; plainLyrics?: string } | null> {
-    const q = new URLSearchParams({ q: `${title} ${artist}` });
-    const list = await fetchJson<{ syncedLyrics?: string; plainLyrics?: string; duration?: number }[]>(`https://lrclib.net/api/search?${q.toString()}`);
-    if (!list?.length) return null;
-    const withSync = list.filter((i) => i.syncedLyrics);
-    const pool = withSync.length ? withSync : list;
-    if (duration) {
-      pool.sort((a, b) => Math.abs((a.duration ?? duration) - duration) - Math.abs((b.duration ?? duration) - duration));
-    }
-    return pool[0] ?? null;
+  private async searchLrcLib(want: Wanted): Promise<{ syncedLyrics?: string; plainLyrics?: string } | null> {
+    type Hit = { trackName?: string; artistName?: string; duration?: number; syncedLyrics?: string; plainLyrics?: string };
+    const queries = [
+      new URLSearchParams({ track_name: want.title, artist_name: want.artists[0] ?? '' }),
+      new URLSearchParams({ q: want.title }),
+    ];
+    const lists = await Promise.all(queries.map((q) => fetchJson<Hit[]>(`https://lrclib.net/api/search?${q.toString()}`)));
+    const hits = lists
+      .flatMap((l) => l ?? [])
+      .filter((h) => isSameSong({ title: h.trackName, artist: h.artistName, duration: h.duration }, want));
+    const rank = (h: Hit) => (h.syncedLyrics ? 20 : 0) + (indicLanguage(h.syncedLyrics ?? h.plainLyrics ?? '') ? 10 : 0);
+    return hits.sort((a, b) => rank(b) - rank(a))[0] ?? null;
   }
 
-  private async fromKuGou(title: string, artist: string, duration: number | null): Promise<LyricsPayload | null> {
+  private async fromKuGou(want: Wanted, artist: string): Promise<LyricsPayload | null> {
+    const { title, duration } = want;
     const q = new URLSearchParams({
       ver: '1',
       man: 'yes',
@@ -377,10 +439,14 @@ export class LyricsService {
       keyword: `${artist} - ${title}`,
       ...(duration ? { duration: String(duration * 1000) } : {}),
     });
-    const search = await fetchJson<{ candidates?: { id?: string; accesskey?: string; score?: number }[] }>(
+    const search = await fetchJson<{
+      candidates?: { id?: string; accesskey?: string; song?: string; singer?: string; duration?: number }[];
+    }>(
       `https://lyrics.kugou.com/search?${q.toString()}`,
     );
-    const hit = search?.candidates?.[0];
+    const hit = search?.candidates?.find((c) =>
+      isSameSong({ title: c.song, artist: c.singer, duration: c.duration ? c.duration / 1000 : undefined }, want),
+    );
     if (!hit?.id || !hit.accesskey) return null;
     const dl = await fetchJson<{ content?: string }>(
       `https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(hit.id)}&accesskey=${encodeURIComponent(hit.accesskey)}&fmt=lrc&charset=utf8`,

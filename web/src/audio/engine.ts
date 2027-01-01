@@ -1,9 +1,11 @@
 import {
   SYNC_CONSTANTS,
   equalPowerCrossfade,
+  steer,
   type UnifiedTrack,
 } from '@afterhours/shared';
 import { apiUrl } from '../config';
+import { usePrefs } from '../lib/prefs';
 
 export function streamUrlForTrack(track: UnifiedTrack): string {
   if (track.source === 'upload') {
@@ -14,6 +16,7 @@ export function streamUrlForTrack(track: UnifiedTrack): string {
     const q = new URLSearchParams({ title: track.title, artist: track.artist });
     return `${base}?${q.toString()}`;
   }
+  if (track.losslessLabel && usePrefs.getState().quality === 'best') return `${base}?quality=lossless`;
   return base;
 }
 
@@ -26,8 +29,7 @@ export interface SyncTelemetry {
 /**
  * Dual-deck HTMLAudio engine with:
  * - Equal-power crossfade (cos/sin, ported from BitChord)
- * - Hybrid soft-sync (<300ms target): gentle 0.97x-1.03x playbackRate nudge for 60-500ms drift,
- *   hard seek only above 500ms with cooldown.
+ * - Small speed changes (see steer) to stay on the room's clock, and a jump only when far off.
  */
 class DualDeckAudioEngine {
   private decks: [HTMLAudioElement, HTMLAudioElement];
@@ -37,6 +39,7 @@ class DualDeckAudioEngine {
   private muted = false;
   private lastHardSeekAtMs = 0;
   private softSyncGraceUntilMs = 0;
+  private steering = false;
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
   private isCrossfading = false;
   private fadeGains: { a: number; b: number } = { a: 1, b: 0 };
@@ -261,7 +264,8 @@ class DualDeckAudioEngine {
       // Give the browser audio pipeline a brief cooldown before soft/hard sync reacts right after start
       const now = performance.now();
       this.lastHardSeekAtMs = now;
-      this.softSyncGraceUntilMs = now + 1500;
+      this.softSyncGraceUntilMs = now + 700;
+      this.steering = false;
       return 'ok';
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
@@ -338,14 +342,10 @@ class DualDeckAudioEngine {
       return { driftMs: Math.round(driftMs), rate: 1, mode: 'seek' };
     }
 
-    if (absDrift > SYNC_CONSTANTS.SOFT_SYNC_MIN_MS) {
-      const rate = driftMs > 0 ? SYNC_CONSTANTS.SOFT_SYNC_RATE_SLOW : SYNC_CONSTANTS.SOFT_SYNC_RATE_FAST;
-      if (this.front.playbackRate !== rate) this.front.playbackRate = rate;
-      return { driftMs: Math.round(driftMs), rate, mode: 'soft' };
-    }
-
-    if (this.front.playbackRate !== 1) this.front.playbackRate = 1;
-    return { driftMs: Math.round(driftMs), rate: 1, mode: 'locked' };
+    const next = steer(driftMs, this.steering);
+    this.steering = next.steering;
+    if (Math.abs(this.front.playbackRate - next.rate) > 0.002) this.front.playbackRate = next.rate;
+    return { driftMs: Math.round(driftMs), rate: next.rate, mode: next.steering ? 'soft' : 'locked' };
   }
 
   reset(): void {

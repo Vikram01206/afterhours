@@ -121,6 +121,28 @@ export function sniffImageMagic(buf: Buffer): { mimeType: string; ext: string } 
 }
 
 /** Simple in-memory fixed-window per-key rate limiter. */
+const PRIVATE_PEER = /^(?:::1|::ffff:)?(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)|^::1$|^f[cd]/i;
+
+/**
+ * Who is really calling. Proxies add the address they saw to the end of
+ * X-Forwarded-For, and anything before that came from the caller and can be made up.
+ */
+export function visitorAddress(
+  peer: string | undefined,
+  headers: Record<string, string | string[] | undefined>,
+  onRailway = Boolean(process.env.RAILWAY_ENVIRONMENT),
+): string {
+  const one = (name: string) => {
+    const v = headers[name];
+    return (Array.isArray(v) ? v[v.length - 1] : v)?.trim() || null;
+  };
+  const direct = peer ?? 'unknown';
+  // Connected straight to us: there is no proxy, so its headers mean nothing.
+  if (!PRIVATE_PEER.test(direct)) return direct;
+  if (onRailway) return one('x-real-ip') ?? direct;
+  return one('cf-connecting-ip') ?? one('x-forwarded-for')?.split(',').pop()?.trim() ?? direct;
+}
+
 export class RateLimiter {
   private readonly hits = new Map<string, { count: number; resetAtMs: number }>();
 
@@ -156,13 +178,15 @@ const trackSchema = z.object({
   formatLabel: z.string().max(60).default('Stream'),
   uploadedBy: z.string().max(60).nullable().optional(),
   fromAutoplay: z.boolean().optional(),
+  losslessLabel: z.string().max(40).nullable().optional(),
+  reason: z.string().max(140).nullable().optional(),
 });
 
 const controlActionSchema = z.discriminatedUnion('action', [
   z.object({ type: z.literal('control'), action: z.literal('play'), positionMs: finiteNonNeg.optional() }),
   z.object({ type: z.literal('control'), action: z.literal('pause'), positionMs: finiteNonNeg.optional() }),
   z.object({ type: z.literal('control'), action: z.literal('seek'), positionMs: finiteNonNeg }),
-  z.object({ type: z.literal('control'), action: z.literal('next') }),
+  z.object({ type: z.literal('control'), action: z.literal('next'), trackId: z.string().max(200).optional() }),
   z.object({ type: z.literal('control'), action: z.literal('previous') }),
   z.object({
     type: z.literal('control'),
@@ -231,4 +255,6 @@ export const wsClientFrameSchema = z.union([
     lineTimeMs: finiteNonNeg,
     text: z.string().min(1).max(140),
   }),
+  z.object({ type: z.literal('picks.refresh') }),
+  z.object({ type: z.literal('picks.dismiss'), trackId: z.string().min(1).max(200) }),
 ]);

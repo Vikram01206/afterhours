@@ -1,8 +1,9 @@
 import type { UnifiedTrack } from '@afterhours/shared';
-import type { ResolvedStream, StreamProvider } from './types.js';
+import type { ResolvedStream, StreamOptions, StreamProvider } from './types.js';
 
 const ARCHIVE_API = 'https://archive.org';
 const STREAM_CACHE_MS = 15 * 60_000;
+const FILES_CACHE_MS = 60 * 60_000;
 
 interface ArchiveSearchDoc {
   identifier?: string;
@@ -18,6 +19,7 @@ interface ArchiveFileEntry {
   title?: string;
   artist?: string;
   creator?: string;
+  original?: string;
 }
 
 interface CachedStream {
@@ -55,6 +57,22 @@ function parseArchiveTrackId(sourceTrackId: string): { identifier: string; fileN
   return { identifier, fileName };
 }
 
+/** The FLAC made from the same master as an MP3: either one may be derived from the other. */
+export function findFlacSibling(files: readonly ArchiveFileEntry[], mp3Name: string): ArchiveFileEntry | null {
+  const mp3 = files.find((f) => f.name === mp3Name);
+  const stem = (n: string) => n.replace(/\.[^.]+$/, '').replace(/_vbr$/i, '').toLowerCase();
+  const flacs = files.filter((f) => /\.flac$/i.test(f.name ?? ''));
+  return (
+    flacs.find((f) => mp3?.original && (f.name === mp3.original || f.original === mp3.original)) ??
+    flacs.find((f) => stem(f.name!) === stem(mp3Name)) ??
+    null
+  );
+}
+
+function flacLabel(file: ArchiveFileEntry): string {
+  return /24/.test(file.format ?? '') ? 'FLAC 24-bit' : 'FLAC';
+}
+
 function cleanFileTitle(name: string): string {
   return name
     .replace(/\.mp3$/i, '')
@@ -71,9 +89,24 @@ function cleanFileTitle(name: string): string {
 export class ArchiveProvider implements StreamProvider {
   readonly id = 'archive' as const;
   private readonly streamCache = new Map<string, CachedStream>();
+  private readonly filesCache = new Map<string, { files: ArchiveFileEntry[]; expiresAtMs: number }>();
 
   invalidateCache(sourceTrackId: string): void {
     this.streamCache.delete(sourceTrackId);
+    this.streamCache.delete(`${sourceTrackId}|flac`);
+  }
+
+  private async itemFiles(identifier: string, signal?: AbortSignal): Promise<ArchiveFileEntry[]> {
+    const cached = this.filesCache.get(identifier);
+    if (cached && cached.expiresAtMs > Date.now()) return cached.files;
+    const res = await fetch(`${ARCHIVE_API}/metadata/${encodeURIComponent(identifier)}/files`, {
+      signal: signal ?? AbortSignal.timeout(6500),
+    });
+    if (!res.ok) return [];
+    const files = ((await res.json()) as { result?: ArchiveFileEntry[] }).result ?? [];
+    if (this.filesCache.size > 300) this.filesCache.clear();
+    this.filesCache.set(identifier, { files, expiresAtMs: Date.now() + FILES_CACHE_MS });
+    return files;
   }
 
   private async fetchItemTracks(doc: ArchiveSearchDoc, signal?: AbortSignal): Promise<UnifiedTrack[]> {
@@ -85,12 +118,7 @@ export class ArchiveProvider implements StreamProvider {
     const albumTitle = doc.title?.trim() || null;
 
     try {
-      const res = await fetch(`${ARCHIVE_API}/metadata/${encodeURIComponent(identifier)}/files`, {
-        signal: signal ?? AbortSignal.timeout(5500),
-      });
-      if (!res.ok) return [];
-      const data = (await res.json()) as { result?: ArchiveFileEntry[] };
-      const allFiles = data.result ?? [];
+      const allFiles = await this.itemFiles(identifier, signal);
       const allMp3 = allFiles.filter((f) => f.name?.toLowerCase().endsWith('.mp3'));
       const originals = allMp3.filter((f) => f.source === 'original');
       const pool = (
@@ -109,6 +137,9 @@ export class ArchiveProvider implements StreamProvider {
         const sourceTrackId = `${identifier}::${file.name}`;
         if (sourceTrackId.length > 190) continue;
         const trackTitle = file.title?.trim() || cleanFileTitle(file.name) || albumTitle || 'Archive Track';
+        // Re-uploads are often named only by a numeric id, which tells a listener nothing.
+        if (!/\p{L}/u.test(trackTitle)) continue;
+        const flac = findFlacSibling(allFiles, file.name);
         const dedupeKey = `${identifier}::${trackTitle.toLowerCase()}`;
         if (seenKeys.has(dedupeKey)) continue;
         seenKeys.add(dedupeKey);
@@ -122,6 +153,7 @@ export class ArchiveProvider implements StreamProvider {
           durationSec,
           artworkUrl: `${ARCHIVE_API}/services/img/${encodeURIComponent(identifier)}`,
           formatLabel: 'MP3 · Archive',
+          losslessLabel: flac ? flacLabel(flac) : null,
         });
         if (tracks.length >= 3) break;
       }
@@ -170,8 +202,9 @@ export class ArchiveProvider implements StreamProvider {
     }
   }
 
-  async resolveStream(sourceTrackId: string, signal?: AbortSignal): Promise<ResolvedStream> {
-    const cached = this.streamCache.get(sourceTrackId);
+  async resolveStream(sourceTrackId: string, signal?: AbortSignal, opts: StreamOptions = {}): Promise<ResolvedStream> {
+    const cacheKey = opts.lossless ? `${sourceTrackId}|flac` : sourceTrackId;
+    const cached = this.streamCache.get(cacheKey);
     if (cached && cached.expiresAtMs > Date.now()) {
       return cached.stream;
     }
@@ -179,7 +212,10 @@ export class ArchiveProvider implements StreamProvider {
     const parsed = parseArchiveTrackId(sourceTrackId);
     if (!parsed) throw new Error('Invalid Internet Archive track id');
 
-    const encodedFile = parsed.fileName
+    const flac = opts.lossless
+      ? findFlacSibling(await this.itemFiles(parsed.identifier, signal).catch(() => []), parsed.fileName)
+      : null;
+    const encodedFile = (flac?.name ?? parsed.fileName)
       .split('/')
       .map((seg) => encodeURIComponent(seg))
       .join('/');
@@ -206,11 +242,11 @@ export class ArchiveProvider implements StreamProvider {
 
     const resolved: ResolvedStream = {
       url: finalUrl,
-      mimeType: 'audio/mpeg',
-      formatLabel: 'MP3 · Archive',
+      mimeType: flac ? 'audio/flac' : 'audio/mpeg',
+      formatLabel: flac ? `${flacLabel(flac)} · Archive` : 'MP3 · Archive',
       durationSec: null,
     };
-    this.streamCache.set(sourceTrackId, { stream: resolved, expiresAtMs: Date.now() + STREAM_CACHE_MS });
+    this.streamCache.set(cacheKey, { stream: resolved, expiresAtMs: Date.now() + STREAM_CACHE_MS });
     return resolved;
   }
 

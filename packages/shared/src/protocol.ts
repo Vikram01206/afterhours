@@ -1,13 +1,8 @@
 export const SYNC_CONSTANTS = {
   /** Low-latency scheduled play lead so all clients align start beats cleanly. */
   PLAY_LEAD_MS: 180,
-  /** Tightened hybrid soft-sync deadband (playbackRate = 1.0). */
-  SOFT_SYNC_MIN_MS: 40,
   /** Above this drift, perform a hard seek instead of rate nudging. */
   SOFT_SYNC_MAX_MS: 350,
-  /** Smooth rate nudge applied when 40ms < |drift| <= 350ms. */
-  SOFT_SYNC_RATE_SLOW: 0.96,
-  SOFT_SYNC_RATE_FAST: 1.04,
   /** Minimum interval between hard seeks. */
   HARD_SYNC_COOLDOWN_MS: 1200,
   /** High-precision sync check cadence in the browser audio controller. */
@@ -53,8 +48,18 @@ export const AVATAR_PALETTE = [
   '#7a6252',
 ] as const;
 
+export const ROOM_CODE_LENGTH = 6;
+
+/** Accepts "482913", "482 913" and "482-913", plus the older "AFT-88F2C1" codes. */
 export function cleanRoomCode(raw: string): string {
-  return raw.toUpperCase().replace(/[^A-Z0-9-]/g, '').trim();
+  const code = raw.toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  const digits = code.replace(/-/g, '');
+  return /^\d+$/.test(digits) ? digits : code;
+}
+
+/** Six digits read best in two threes: "482 913". Older codes are shown as they are. */
+export function formatRoomCode(code: string): string {
+  return /^\d{6}$/.test(code) ? `${code.slice(0, 3)} ${code.slice(3)}` : code.toUpperCase();
 }
 
 export function formatTime(sec: number): string {

@@ -1,4 +1,4 @@
-import type { UnifiedTrack } from '@afterhours/shared';
+import { learnSeekLead, type UnifiedTrack } from '@afterhours/shared';
 import type { SyncTelemetry } from './engine';
 
 interface YtPlayerInstance {
@@ -14,6 +14,8 @@ interface YtPlayerInstance {
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
+  setPlaybackRate: (rate: number) => void;
+  getPlaybackRate: () => number;
   destroy: () => void;
 }
 
@@ -46,6 +48,15 @@ declare global {
   interface Window {
     YT?: YtNamespace;
     onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+function readSeekLead(): number {
+  try {
+    const saved = Number(localStorage.getItem('afterhours:ytSeekLead'));
+    return Number.isFinite(saved) ? Math.min(3000, Math.max(0, saved)) : 0;
+  } catch {
+    return 0;
   }
 }
 
@@ -83,8 +94,14 @@ function loadYoutubeIframeApi(): Promise<YtNamespace> {
   return apiLoadPromise;
 }
 
-const YT_HARD_SEEK_THRESHOLD_MS = 750;
-const YT_HARD_SEEK_COOLDOWN_MS = 2200;
+/** Further off than this and the player jumps; closer and it changes speed instead. */
+const YT_JUMP_MS = 260;
+/** Without speed changes, jumping is the only tool, so only accept what a jump can achieve. */
+const YT_JUMP_ONLY_MS = 110;
+const YT_JUMP_COOLDOWN_MS = 2600;
+/** How long after a jump the position can be trusted. */
+const YT_SETTLE_MS = 1100;
+const LEAD_KEY = 'afterhours:ytSeekLead';
 
 /**
  * Synced controller around the official YouTube IFrame Player API (`youtube.com/iframe_api`).
@@ -104,6 +121,12 @@ class YouTubeEmbedController {
   private pendingSeekSec: number | null = null;
   private lastHardSeekAtMs = 0;
   private softSyncGraceUntilMs = 0;
+  private speed = 1;
+  private nudging = false;
+  private canChangeSpeed = true;
+  private jumpPending = false;
+  /** How late this browser lands after a jump. Learned, because it differs between devices. */
+  private seekLeadMs = readSeekLead();
   private lastKnownTimeSec = 0;
   private lastKnownAtMs = 0;
   private timeTicker: ReturnType<typeof setInterval> | null = null;
@@ -300,6 +323,9 @@ class YouTubeEmbedController {
     this.loadedTrackId = track.id;
     this.loadedVideoId = track.sourceTrackId;
     this.pendingSeekSec = startSec > 0 ? startSec : null;
+    this.nudging = false;
+    this.jumpPending = false;
+    this.setSpeed(1);
     this.onStatusChange?.('loading');
 
     if (!this.player) {
@@ -401,20 +427,63 @@ class YouTubeEmbedController {
     }
 
     const driftMs = localMs - targetMs;
-    const absDrift = Math.abs(driftMs);
+    const gap = Math.abs(driftMs);
     const nowPerf = performance.now();
 
     if (nowPerf < this.softSyncGraceUntilMs) {
       return { driftMs: Math.round(driftMs), rate: 1, mode: 'locked' };
     }
 
-    if (absDrift > YT_HARD_SEEK_THRESHOLD_MS && nowPerf - this.lastHardSeekAtMs > YT_HARD_SEEK_COOLDOWN_MS) {
+    // The last jump has settled: remember how late it landed and aim ahead next time.
+    if (this.jumpPending) {
+      this.jumpPending = false;
+      if (gap < 3000) {
+        this.seekLeadMs = learnSeekLead(this.seekLeadMs, driftMs);
+        try {
+          localStorage.setItem(LEAD_KEY, String(this.seekLeadMs));
+        } catch {
+          // Private mode: it is learned again next visit
+        }
+      }
+    }
+
+    const jumpAt = this.canChangeSpeed ? YT_JUMP_MS : YT_JUMP_ONLY_MS;
+    if (gap > jumpAt && nowPerf - this.lastHardSeekAtMs > YT_JUMP_COOLDOWN_MS) {
       this.lastHardSeekAtMs = nowPerf;
-      this.seekToSec(targetMs / 1000);
+      this.softSyncGraceUntilMs = nowPerf + YT_SETTLE_MS;
+      this.setSpeed(1);
+      this.seekToSec((targetMs + this.seekLeadMs) / 1000);
+      this.jumpPending = true;
       return { driftMs: Math.round(driftMs), rate: 1, mode: 'seek' };
     }
 
-    return { driftMs: Math.round(driftMs), rate: 1, mode: 'locked' };
+    if (!this.canChangeSpeed) return { driftMs: Math.round(driftMs), rate: 1, mode: 'locked' };
+
+    // YouTube only takes speeds in steps of 5%, so switch it on and off rather than easing.
+    if (gap > 35) this.nudging = true;
+    else if (gap < 10) this.nudging = false;
+    const rate = this.nudging ? (driftMs > 0 ? 0.95 : 1.05) : 1;
+    this.setSpeed(rate);
+    return { driftMs: Math.round(driftMs), rate, mode: this.nudging ? 'soft' : 'locked' };
+  }
+
+  private setSpeed(rate: number): void {
+    if (!this.player || rate === this.speed) return;
+    try {
+      this.player.setPlaybackRate(rate);
+      this.speed = rate;
+      if (rate === 1) return;
+      // Older players round 1.05 back to 1. Find out, then stop relying on it.
+      setTimeout(() => {
+        try {
+          if (this.speed === rate && this.player && Math.abs(this.player.getPlaybackRate() - rate) > 0.01) this.canChangeSpeed = false;
+        } catch {
+          // The player went away
+        }
+      }, 600);
+    } catch {
+      this.canChangeSpeed = false;
+    }
   }
 
   reset(): void {

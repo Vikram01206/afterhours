@@ -1,10 +1,11 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import {
   ALLOWED_REACTION_SYMBOLS,
   EMPTY_BALLOT,
   EMPTY_PLAYBACK,
   EMPTY_QUEUE,
+  ROOM_CODE_LENGTH,
   SYNC_CONSTANTS,
   avatarColorFor,
   cleanRoomCode,
@@ -32,7 +33,16 @@ import { uploadToUnifiedTrack, type RoomStore } from '../db/store.js';
 import type { StorageAdapter } from '../storage/adapter.js';
 import type { ProviderRegistry } from '../providers/registry.js';
 import { RateLimiter, wsClientFrameSchema } from '../security.js';
-import { hashPassword, verifyPassword } from '../auth.js';
+import { hashPassword, hashSessionToken, verifyPassword } from '../auth.js';
+import type { RecoEngine, SignalKind } from '../reco/engine.js';
+import { songKey } from '../reco/text.js';
+
+/** Let a burst of quick track changes settle before looking for similar songs. */
+const PICKS_DELAY_MS = 900;
+/** After a restart shorter than this, the music carries on where it was. */
+const RESUME_WITHIN_MS = 5 * 60_000;
+/** Leaving before this share of the song counts as not liking it. */
+const SKIP_BEFORE = 0.5;
 
 interface MemberSession {
   member: RoomMember;
@@ -67,9 +77,33 @@ interface LiveRoom {
   ballotLockTimer: ReturnType<typeof setTimeout> | null;
   trackEndTimer: ReturnType<typeof setTimeout> | null;
   advancing: boolean;
+  picks: UnifiedTrack[];
+  picksLoading: boolean;
+  picksForTrackId: string | null;
+  picksShown: Set<string>;
+  picksRun: number;
+  picksTimer: ReturnType<typeof setTimeout> | null;
+  /** The server went down mid-song. Start again as soon as someone is back. */
+  resumeOnReturn: boolean;
+  /** One signal per person, kind and song, so holding down a reaction counts once. */
+  signalsSeen: Set<string>;
 }
 
-const CODE_PREFIXES = ['AFT', 'VNY', 'NXT', 'MID', 'LPN', 'SLV', 'GLD', 'BRS'];
+function freshPicks(): Pick<
+  LiveRoom,
+  'picks' | 'picksLoading' | 'picksForTrackId' | 'picksShown' | 'picksRun' | 'picksTimer' | 'resumeOnReturn' | 'signalsSeen'
+> {
+  return {
+    picks: [],
+    picksLoading: false,
+    picksForTrackId: null,
+    picksShown: new Set(),
+    picksRun: 0,
+    picksTimer: null,
+    resumeOnReturn: false,
+    signalsSeen: new Set(),
+  };
+}
 
 export class RoomManager {
   private readonly rooms = new Map<string, LiveRoom>();
@@ -81,6 +115,7 @@ export class RoomManager {
     private readonly store: RoomStore,
     private readonly storage: StorageAdapter,
     private readonly providers: ProviderRegistry,
+    private readonly reco: RecoEngine,
   ) {
     // Rehydrate persisted rooms from SQLite (all members start disconnected)
     for (const stored of this.store.listRooms()) {
@@ -99,7 +134,13 @@ export class RoomManager {
         doodleLocked: stored.doodleLocked,
         autoplayEnabled: stored.autoplayEnabled,
         crossfadeSec: stored.crossfadeSec,
-        playback: { ...EMPTY_PLAYBACK, ...stored.playback, isPlaying: false },
+        // Rooms save themselves every few seconds while playing, so the last save says how far the song got.
+        playback: {
+          ...EMPTY_PLAYBACK,
+          ...stored.playback,
+          isPlaying: false,
+          positionMs: effectivePositionAt({ ...EMPTY_PLAYBACK, ...stored.playback }, stored.lastActiveAtMs),
+        },
         queue: { ...EMPTY_QUEUE, ...stored.queue },
         ballot: { ...EMPTY_BALLOT },
         members: new Map(),
@@ -108,6 +149,8 @@ export class RoomManager {
         ballotLockTimer: null,
         trackEndTimer: null,
         advancing: false,
+        ...freshPicks(),
+        resumeOnReturn: Boolean(stored.playback?.isPlaying) && Date.now() - stored.lastActiveAtMs < RESUME_WITHIN_MS,
       });
     }
 
@@ -119,6 +162,8 @@ export class RoomManager {
           if (this.connectedCount(room) === 0) continue;
           if (room.playback.isPlaying) {
             this.sendState(room, now);
+            room.lastActiveAtMs = now;
+            this.persistRoom(room);
           }
         }
       }, 5000);
@@ -140,17 +185,17 @@ export class RoomManager {
     for (const room of this.rooms.values()) {
       if (room.ballotLockTimer) clearTimeout(room.ballotLockTimer);
       if (room.trackEndTimer) clearTimeout(room.trackEndTimer);
+      if (room.picksTimer) clearTimeout(room.picksTimer);
     }
   }
 
+  /** Six random digits that no current room is using. */
   private generateCode(): string {
-    for (let attempt = 0; attempt < 25; attempt++) {
-      const prefix = CODE_PREFIXES[Math.floor(Math.random() * CODE_PREFIXES.length)]!;
-      const suffix = randomBytes(3).toString('hex').toUpperCase();
-      const code = `${prefix}-${suffix}`;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const code = String(randomInt(0, 10 ** ROOM_CODE_LENGTH)).padStart(ROOM_CODE_LENGTH, '0');
       if (!this.rooms.has(code)) return code;
     }
-    return `AFT-${randomBytes(4).toString('hex').toUpperCase()}`;
+    throw Object.assign(new Error('No free room codes right now. Try again in a moment.'), { statusCode: 503 });
   }
 
   private connectedCount(room: LiveRoom): number {
@@ -254,6 +299,7 @@ export class RoomManager {
       uploads,
       history,
       activity: room.activity,
+      picks: room.picks,
       serverMs,
     };
   }
@@ -303,9 +349,9 @@ export class RoomManager {
         if (ownerUserId && r.ownerUserId === ownerUserId) return true;
         if (tokenSet.size === 0) return false;
         for (const tok of tokenSet) {
-          const memberId = r.tokens.get(tok);
-          const session = memberId ? r.members.get(memberId) : undefined;
-          if (session?.member.isHost) return true;
+          if (r.members.get(r.tokens.get(tok) ?? '')?.member.isHost) return true;
+          // Whoever started the room still owns it after leaving, or after a restart.
+          if (this.store.getSession(r.code, hashSessionToken(tok))?.isHost) return true;
         }
         return false;
       })
@@ -338,7 +384,7 @@ export class RoomManager {
   canViewRoom(room: LiveRoom, actor: { userId?: string | null; roomToken?: string | null }): boolean {
     if (room.isPublic) return true;
     if (actor.userId && room.ownerUserId && actor.userId === room.ownerUserId) return true;
-    if (actor.roomToken && room.tokens.has(actor.roomToken)) return true;
+    if (actor.roomToken && this.sessionFor(room, actor.roomToken)) return true;
     return false;
   }
 
@@ -358,7 +404,7 @@ export class RoomManager {
       throw Object.assign(new Error('Only the room owner or host can clear history.'), { statusCode: 403 });
     }
     const actorName = actor.userName
-      ?? (actor.roomToken ? room.members.get(room.tokens.get(actor.roomToken) ?? '')?.member.displayName : null)
+      ?? (actor.roomToken ? (this.sessionFor(room, actor.roomToken) ?? undefined)?.member.displayName : null)
       ?? 'Host';
     this.store.clearHistory(room.code);
     this.broadcast(room, { type: 'history.cleared' });
@@ -368,9 +414,9 @@ export class RoomManager {
   private canManageRoom(room: LiveRoom, actor: { userId?: string | null; roomToken?: string | null }): boolean {
     if (actor.userId && room.ownerUserId && actor.userId === room.ownerUserId) return true;
     if (actor.roomToken) {
-      const memberId = room.tokens.get(actor.roomToken);
-      const session = memberId ? room.members.get(memberId) : undefined;
-      if (session?.member.isHost) {
+      const hosting = this.sessionFor(room, actor.roomToken)?.member.isHost;
+      const startedIt = this.store.getSession(room.code, hashSessionToken(actor.roomToken))?.isHost;
+      if (hosting || startedIt) {
         // On owned rooms, prefer owner for delete/update unless no owner exists
         return !room.ownerUserId || (actor.userId ? actor.userId === room.ownerUserId : false);
       }
@@ -491,6 +537,7 @@ export class RoomManager {
       ballotLockTimer: null,
       trackEndTimer: null,
       advancing: false,
+      ...freshPicks(),
     };
     this.rooms.set(code, room);
     this.persistRoom(room);
@@ -554,6 +601,15 @@ export class RoomManager {
     room.tokens.set(token, memberId);
     room.lastActiveAtMs = now;
     this.persistRoom(room);
+    this.store.saveSession({
+      roomCode: room.code,
+      tokenHash: hashSessionToken(token),
+      memberId,
+      displayName,
+      // Only whoever started the room keeps it. Standing in as host while they are out does not.
+      isHost: Boolean(opts.forceHost),
+      joinedAtMs: now,
+    });
 
     return {
       code: room.code,
@@ -566,12 +622,36 @@ export class RoomManager {
 
   authenticateToken(rawCode: string, token: string): { room: LiveRoom; session: MemberSession } | null {
     const room = this.getRoom(rawCode);
-    if (!room) return null;
-    const memberId = room.tokens.get(token);
-    if (!memberId) return null;
-    const session = room.members.get(memberId);
-    if (!session) return null;
-    return { room, session };
+    const session = room ? this.sessionFor(room, token) : null;
+    return room && session ? { room, session } : null;
+  }
+
+  /** Find someone by their token, bringing them back from disk if the server has restarted since. */
+  private sessionFor(room: LiveRoom, token: string | null | undefined): MemberSession | null {
+    if (!token) return null;
+    const live = room.members.get(room.tokens.get(token) ?? '');
+    if (live) return live;
+    const saved = this.store.getSession(room.code, hashSessionToken(token));
+    if (!saved) return null;
+    const session: MemberSession = {
+      member: {
+        memberId: saved.memberId,
+        displayName: saved.displayName,
+        avatarColor: avatarColorFor(saved.displayName),
+        isHost: saved.isHost && !this.hostMemberId(room),
+        connected: false,
+        joinedAtMs: saved.joinedAtMs,
+        lastSeenMs: Date.now(),
+      },
+      token,
+      socket: null,
+      lastDoodleAtMs: 0,
+      lastChatAtMs: 0,
+      lastReactionAtMs: 0,
+    };
+    room.members.set(saved.memberId, session);
+    room.tokens.set(token, saved.memberId);
+    return session;
   }
 
   attachSocket(room: LiveRoom, session: MemberSession, socket: WebSocket): void {
@@ -587,6 +667,19 @@ export class RoomManager {
       session.member.isHost = true;
     }
     room.lastActiveAtMs = now;
+    if (room.resumeOnReturn) {
+      room.resumeOnReturn = false;
+      if (room.playback.track && !room.playback.isPlaying) {
+        room.playback = {
+          ...room.playback,
+          seq: room.playback.seq + 1,
+          isPlaying: true,
+          anchorMs: now + SYNC_CONSTANTS.PLAY_LEAD_MS,
+          updatedAtMs: now,
+        };
+        this.schedulePlaybackTimers(room);
+      }
+    }
 
     this.send(socket, {
       type: 'welcome',
@@ -596,6 +689,7 @@ export class RoomManager {
     });
     this.broadcastMembers(room);
     this.recordActivity(room, 'joined', session.member.displayName, 'entered the room');
+    if (room.picks.length === 0 && !room.picksLoading) this.schedulePicks(room);
 
     socket.on('message', (raw) => {
       try {
@@ -660,7 +754,7 @@ export class RoomManager {
     if (!room) throw Object.assign(new Error('Room not found'), { statusCode: 404 });
 
     const isOwnerOrHost = this.canManageRoom(room, actor);
-    const session = actor.roomToken ? room.members.get(room.tokens.get(actor.roomToken) ?? '') : undefined;
+    const session = actor.roomToken ? (this.sessionFor(room, actor.roomToken) ?? undefined) : undefined;
     if (!isOwnerOrHost && !session) {
       throw Object.assign(new Error('Valid room session required.'), { statusCode: 401 });
     }
@@ -779,6 +873,11 @@ export class RoomManager {
       room.trackEndTimer = null;
     }
     const track = room.playback.track;
+    if (track && room.picksForTrackId !== track.id) {
+      room.picksShown.clear();
+      room.signalsSeen.clear();
+      this.schedulePicks(room);
+    }
     if (!room.playback.isPlaying || !track?.durationSec) return;
 
     const now = Date.now();
@@ -798,6 +897,7 @@ export class RoomManager {
     // Advance track automatically when server clock reaches end
     room.trackEndTimer = setTimeout(() => {
       if (room.playback.track?.id !== track.id || !room.playback.isPlaying) return;
+      this.signal(room, 'finished', track, null);
       void this.advanceTrack(room, 'System');
     }, remainingMs + 600);
   }
@@ -874,7 +974,43 @@ export class RoomManager {
         return;
       }
 
-      // Auto-queue / auto-play disabled: let Queue & Suggestions stay user-controlled without unexpected YouTube playback.
+      // Queue is empty. Rooms that turned autoplay on carry on with the best pick.
+      if (room.autoplayEnabled && this.connectedCount(room) > 0) {
+        const seqBefore = room.playback.seq;
+        let next = this.usablePicks(room)[0];
+        if (!next) {
+          await this.refreshPicks(room);
+          next = this.usablePicks(room)[0];
+        }
+        // Somebody may have put a song on while we were looking.
+        if (room.playback.seq !== seqBefore) return;
+        if (next) {
+          const at = Date.now();
+          const track: UnifiedTrack = { ...next, fromAutoplay: true };
+          const items = [...room.queue.items, track].slice(-80);
+          room.queue = { seq: room.queue.seq + 1, index: items.length - 1, items };
+          room.playback = {
+            seq: room.playback.seq + 1,
+            track,
+            queueSeq: room.queue.seq,
+            queueIndex: room.queue.index,
+            isPlaying: true,
+            positionMs: 0,
+            anchorMs: at + SYNC_CONSTANTS.PLAY_LEAD_MS,
+            effectivePositionMs: 0,
+            updatedBy: 'Autoplay',
+            updatedAtMs: at,
+          };
+          this.broadcast(room, { type: 'queue', queue: room.queue });
+          this.broadcastBallot(room);
+          this.sendState(room, at);
+          this.broadcastLyricPins(room, track.id);
+          this.schedulePlaybackTimers(room);
+          this.recordHistory(room, track, 'Autoplay');
+          this.persistRoom(room);
+          return;
+        }
+      }
 
       // Queue exhausted
       room.playback = {
@@ -894,6 +1030,60 @@ export class RoomManager {
     } finally {
       room.advancing = false;
     }
+  }
+
+  private signal(room: LiveRoom, kind: SignalKind, track: UnifiedTrack, person: string | null): void {
+    const key = `${kind}|${person ?? ''}|${songKey(track.title, track.artist)}`;
+    if (room.signalsSeen.has(key)) return;
+    room.signalsSeen.add(key);
+    this.store.addSignal(room.code, { kind, title: track.title, artist: track.artist, person, atMs: Date.now() });
+  }
+
+  /** Picks that are still worth offering: not queued, not just played. */
+  private usablePicks(room: LiveRoom): UnifiedTrack[] {
+    const taken = new Set(room.queue.items.slice(-40).map((t) => songKey(t.title, t.artist)));
+    return room.picks.filter((t) => !taken.has(songKey(t.title, t.artist)));
+  }
+
+  private schedulePicks(room: LiveRoom): void {
+    if (room.picksTimer) clearTimeout(room.picksTimer);
+    room.picksTimer = setTimeout(() => {
+      room.picksTimer = null;
+      void this.refreshPicks(room);
+    }, PICKS_DELAY_MS);
+    room.picksTimer.unref?.();
+  }
+
+  private async refreshPicks(room: LiveRoom): Promise<void> {
+    if (this.connectedCount(room) === 0) return;
+    const history = this.store.listHistory(room.code, 60);
+    const current = room.playback.track ?? history[0]?.track ?? null;
+    if (!current) return;
+    const run = ++room.picksRun;
+    room.picksForTrackId = room.playback.track?.id ?? null;
+    room.picksLoading = true;
+    this.broadcast(room, { type: 'picks', picks: room.picks, loading: true });
+
+    let picks: UnifiedTrack[] = [];
+    try {
+      picks = await this.reco.pick({
+        current,
+        queue: room.queue.items,
+        history,
+        signals: this.store.listSignals(room.code),
+        present: [...room.members.values()].filter((s) => s.member.connected).map((s) => s.member.displayName),
+        alreadyShown: room.picksShown,
+      });
+    } catch (err) {
+      console.warn('[picks]', err instanceof Error ? err.message : err);
+    }
+    if (run !== room.picksRun) return;
+    // Running out of new songs: let the earlier ones come round again next time.
+    if (picks.length < 4) room.picksShown.clear();
+    for (const t of picks) room.picksShown.add(songKey(t.title, t.artist));
+    room.picks = picks;
+    room.picksLoading = false;
+    this.broadcast(room, { type: 'picks', picks, loading: false });
   }
 
   private broadcastLyricPins(room: LiveRoom, trackId: string): void {
@@ -916,6 +1106,8 @@ export class RoomManager {
       formatLabel: String(track.formatLabel || 'Stream').slice(0, 60),
       uploadedBy: track.uploadedBy ? String(track.uploadedBy).slice(0, 40) : null,
       fromAutoplay: Boolean(track.fromAutoplay),
+      losslessLabel: track.losslessLabel ? String(track.losslessLabel).slice(0, 40) : null,
+      reason: track.reason ? String(track.reason).slice(0, 140) : null,
     };
   }
 
@@ -976,6 +1168,7 @@ export class RoomManager {
           createdAtMs: now,
         });
         this.broadcastBallot(room);
+        this.signal(room, 'nominated', clean, session.member.displayName);
         this.recordActivity(room, 'nominate', session.member.displayName, `nominated "${clean.title}"`);
         return;
       }
@@ -984,7 +1177,10 @@ export class RoomManager {
         if (!cand) return;
         const idx = cand.voterIds.indexOf(session.member.memberId);
         if (idx >= 0) cand.voterIds.splice(idx, 1);
-        else cand.voterIds.push(session.member.memberId);
+        else {
+          cand.voterIds.push(session.member.memberId);
+          this.signal(room, 'voted', cand.track, session.member.displayName);
+        }
         this.broadcastBallot(room);
         return;
       }
@@ -1017,6 +1213,7 @@ export class RoomManager {
         this.broadcastBallot(room);
         if (room.ballot.skipVoteIds.length >= needed) {
           this.recordActivity(room, 'vote_skip', 'Room', 'voted to skip');
+          this.signal(room, 'vote_skipped', room.playback.track, null);
           void this.advanceTrack(room, 'Vote');
         }
         return;
@@ -1067,11 +1264,13 @@ export class RoomManager {
         session.lastReactionAtMs = now;
         const allowed = ALLOWED_REACTION_SYMBOLS as readonly string[];
         if (!allowed.includes(frame.symbol)) return;
+        if (room.playback.track) this.signal(room, 'reacted', room.playback.track, session.member.displayName);
         this.broadcast(room, {
           type: 'reaction',
           id: randomUUID(),
           symbol: frame.symbol,
           by: session.member.displayName,
+          memberId: session.member.memberId,
           atMs: now,
         });
         return;
@@ -1181,8 +1380,22 @@ export class RoomManager {
           createdAtMs: now,
         };
         this.store.saveLyricPin(room.code, pin);
+        if (room.playback.track?.id === trackId) this.signal(room, 'pinned', room.playback.track, session.member.displayName);
         this.broadcastLyricPins(room, trackId);
         this.recordActivity(room, 'lyric_pin', session.member.displayName, 'pinned a lyric note');
+        return;
+      }
+      case 'picks.refresh': {
+        if (!room.picksLoading) void this.refreshPicks(room);
+        return;
+      }
+      case 'picks.dismiss': {
+        const pick = room.picks.find((t) => t.id === frame.trackId);
+        if (!pick) return;
+        this.signal(room, 'dismissed', pick, session.member.displayName);
+        room.picks = room.picks.filter((t) => t.id !== pick.id);
+        this.broadcast(room, { type: 'picks', picks: room.picks, loading: room.picksLoading });
+        if (room.picks.length < 3 && !room.picksLoading) void this.refreshPicks(room);
         return;
       }
     }
@@ -1246,6 +1459,12 @@ export class RoomManager {
         return;
       }
       case 'next': {
+        const leaving = room.playback.track;
+        // Several people pressing Next together should skip one song, not several.
+        if (frame.trackId && frame.trackId !== leaving?.id) return;
+        if (leaving?.durationSec && effectivePositionAt(room.playback, now) < leaving.durationSec * 1000 * SKIP_BEFORE) {
+          this.signal(room, 'skipped', leaving, by);
+        }
         void this.advanceTrack(room, by);
         return;
       }
@@ -1324,6 +1543,7 @@ export class RoomManager {
         this.sendState(room, now);
         this.broadcastLyricPins(room, clean.id);
         this.schedulePlaybackTimers(room);
+        this.signal(room, 'queued', clean, by);
         this.recordHistory(room, clean, by);
         this.recordActivity(room, 'track', by, `put on "${clean.title}"`);
         this.persistRoom(room);
@@ -1374,6 +1594,7 @@ export class RoomManager {
           this.schedulePlaybackTimers(room);
           this.recordHistory(room, first, by);
         }
+        for (const t of additions.slice(0, 8)) this.signal(room, 'queued', t, by);
         this.recordActivity(room, 'queue_add', by, `added "${additions[0]!.title}"`);
         this.persistRoom(room);
         return;
@@ -1447,6 +1668,7 @@ export class RoomManager {
         target.socket?.close(1000, 'kicked');
         room.tokens.delete(target.token);
         room.members.delete(target.member.memberId);
+        this.store.deleteSession(room.code, hashSessionToken(target.token));
         this.broadcastMembers(room);
         this.recordActivity(room, 'kick', by, `removed ${target.member.displayName}`);
         return;

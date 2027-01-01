@@ -17,6 +17,7 @@ interface AudiusTrackDto {
     '1000x1000'?: string;
   };
   user?: {
+    id?: string;
     name?: string;
   };
 }
@@ -110,30 +111,42 @@ export class AudiusProvider implements StreamProvider {
     return resolved;
   }
 
+  private async fetchTracks(path: string, params: Record<string, string>): Promise<AudiusTrackDto[]> {
+    const url = new URL(`${AUDIUS_API}${path}`);
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+    url.searchParams.set('app_name', APP_NAME);
+    const res = await fetch(url, { signal: AbortSignal.timeout(7000) });
+    if (!res.ok) return [];
+    return ((await res.json()) as { data?: AudiusTrackDto[] }).data ?? [];
+  }
+
+  /** More by the same artist, then one song each from artists their listeners also follow. */
   async getRelated(trackId: string): Promise<UnifiedTrack[]> {
     try {
       const metaRes = await fetch(`${AUDIUS_API}/tracks/${encodeURIComponent(trackId)}?app_name=${APP_NAME}`, {
         signal: AbortSignal.timeout(6000),
       });
       if (!metaRes.ok) return [];
-      const meta = (await metaRes.json()) as { data?: AudiusTrackDto };
-      const genre = meta.data?.genre?.trim();
-      const artist = meta.data?.user?.name?.trim();
+      const userId = ((await metaRes.json()) as { data?: AudiusTrackDto }).data?.user?.id;
+      if (!userId) return [];
 
-      const relUrl = new URL(genre ? `${AUDIUS_API}/tracks/trending` : `${AUDIUS_API}/tracks/search`);
-      if (genre) relUrl.searchParams.set('genre', genre);
-      else relUrl.searchParams.set('query', artist || 'chill');
-      relUrl.searchParams.set('limit', '12');
-      relUrl.searchParams.set('app_name', APP_NAME);
-
-      const relRes = await fetch(relUrl, { signal: AbortSignal.timeout(7000) });
-      if (!relRes.ok) return [];
-      const payload = (await relRes.json()) as { data?: AudiusTrackDto[] };
-      return (payload.data ?? [])
+      const relRes = await fetch(
+        `${AUDIUS_API}/users/${encodeURIComponent(userId)}/related?limit=6&app_name=${APP_NAME}`,
+        { signal: AbortSignal.timeout(6000) },
+      );
+      const neighbours = relRes.ok ? (((await relRes.json()) as { data?: { id?: string }[] }).data ?? []) : [];
+      const lists = await Promise.all([
+        this.fetchTracks(`/users/${encodeURIComponent(userId)}/tracks`, { sort: 'plays', limit: '6' }),
+        ...neighbours
+          .filter((u) => u.id)
+          .map((u) => this.fetchTracks(`/users/${encodeURIComponent(u.id!)}/tracks`, { sort: 'plays', limit: '1' })),
+      ]);
+      return lists
+        .flat()
         .filter((t) => t.id && t.id !== trackId)
         .map((t) => this.mapTrack(t))
         .filter((t): t is UnifiedTrack => t !== null)
-        .slice(0, 10);
+        .slice(0, 12);
     } catch {
       return [];
     }

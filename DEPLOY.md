@@ -1,5 +1,15 @@
 # Deploying AFTERHOURS Live (Vercel + Render/Railway)
 
+## Updating a live site: server first, then Vercel
+The website talks to the server by a shared protocol. Put the new server up first, check `/api/health`, then deploy the website. The other way round leaves the new site talking to an old server, without suggestions, six-digit codes or the lyrics changes.
+
+People in a room during a server deploy are put back by themselves and the song carries on.
+
+## Keep the data
+Rooms, chat and uploaded songs live in the server's data folder. **On Railway that folder is wiped on every deploy unless a volume is mounted at `/data`** and `AFTERHOURS_DATA_DIR=/data` is set. Uploads can go to Cloudflare R2 instead (see `server/src/storage/adapter.ts`).
+
+Rooms started without an account are cleared a day after the last visit, files included. Rooms started while signed in stay until they are deleted.
+
 Because **Vercel Serverless** does not keep persistent WebSockets (`ws`) or local disk files, the cleanest zero-compromise deployment splits:
 
 - **Frontend (`web/`)** → **Vercel** (global CDN, HTTPS, instant deploys)

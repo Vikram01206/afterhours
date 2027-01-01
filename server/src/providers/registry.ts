@@ -5,7 +5,8 @@ import { AudiusProvider } from './audius.js';
 import { InnerTubeProvider } from './innertube.js';
 import { ItunesProvider } from './itunes.js';
 import { YoutubeDataProvider } from './youtubeData.js';
-import type { ResolvedStream, StreamProvider } from './types.js';
+import type { ResolvedStream, StreamOptions, StreamProvider } from './types.js';
+import { isNotASong, norm, songKey, variantsOf } from '../reco/text.js';
 
 export type StreamableSource = Exclude<TrackSource, 'upload'>;
 
@@ -33,6 +34,44 @@ function normalizeMatchText(value: string): string {
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export interface SearchOptions {
+  signal?: AbortSignal;
+  /** Sources to use, favourite first. Everything that is enabled when left out. */
+  sources?: readonly string[];
+  /** When two sources have the same recording, show the one with a lossless file. */
+  preferLossless?: boolean;
+}
+
+function sameLength(a: UnifiedTrack, b: UnifiedTrack): boolean {
+  return a.durationSec === null || b.durationSec === null || Math.abs(a.durationSec - b.durationSec) <= 6;
+}
+
+/** Best answers first, and one row per recording even when several sources have it. */
+export function rankSearch(query: string, lists: readonly UnifiedTrack[][], preferLossless = false): UnifiedTrack[] {
+  const words = norm(query).split(' ').filter(Boolean);
+  const scored = lists.flatMap((tracks, sourceIdx) =>
+    tracks.map((track, idx) => {
+      const title = norm(track.title);
+      const haystack = new Set(`${title} ${norm(track.artist)}`.split(' '));
+      const covered = words.filter((w) => haystack.has(w)).length / Math.max(1, words.length);
+      let score = covered - idx * 0.03 - sourceIdx * 0.08;
+      if (title === norm(query)) score += 0.3;
+      if (isNotASong(track.title, track.durationSec)) score -= 0.5;
+      return { track, score };
+    }),
+  );
+  const best = new Map<string, UnifiedTrack>();
+  for (const { track } of scored.sort((a, b) => b.score - a.score)) {
+    const key = `${songKey(track.title, track.artist)}|${[...variantsOf(track.title)].sort().join()}`;
+    const kept = best.get(key);
+    // Setting an existing key keeps its place in the list, so only the copy changes.
+    if (!kept || (preferLossless && !kept.losslessLabel && track.losslessLabel && sameLength(kept, track))) {
+      best.set(key, track);
+    }
+  }
+  return [...best.values()];
 }
 
 export class ProviderRegistry {
@@ -146,21 +185,25 @@ export class ProviderRegistry {
     throw new Error('No full-length open stream found for this track — upload an MP3/M4A file or search Audius/Archive.');
   }
 
-  async search(query: string, signal?: AbortSignal): Promise<UnifiedTrack[]> {
-    const providers = this.listSearchProviders();
-    const settled = await Promise.allSettled(providers.map((p) => p.search(query, signal)));
-    const tracks: UnifiedTrack[] = [];
-    for (const item of settled) {
-      if (item.status !== 'fulfilled') continue;
-      for (const track of item.value) {
-        if (!INCLUDE_YOUTUBE_SEARCH && track.source === 'youtube' && track.formatLabel === 'Audio · Stream') {
-          tracks.push({ ...track, formatLabel: 'YouTube · Synced' });
-        } else {
-          tracks.push(track);
-        }
-      }
+  async search(query: string, opts: SearchOptions = {}): Promise<UnifiedTrack[]> {
+    let providers = this.listSearchProviders();
+    if (opts.sources) {
+      const order = opts.sources;
+      providers = providers
+        .filter((p) => order.includes(p.id))
+        .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     }
-    return tracks;
+    const settled = await Promise.allSettled(providers.map((p) => p.search(query, opts.signal)));
+    const lists = settled.map((item) =>
+      item.status !== 'fulfilled'
+        ? []
+        : item.value.map((track) =>
+            !INCLUDE_YOUTUBE_SEARCH && track.source === 'youtube' && track.formatLabel === 'Audio · Stream'
+              ? { ...track, formatLabel: 'YouTube · Synced' }
+              : track,
+          ),
+    );
+    return rankSearch(query, lists, opts.preferLossless);
   }
 
   async resolveStream(
@@ -168,12 +211,13 @@ export class ProviderRegistry {
     sourceTrackId: string,
     signal?: AbortSignal,
     hint?: TrackHint,
+    opts?: StreamOptions,
   ): Promise<ResolvedStream> {
     switch (source) {
       case 'audius':
         return this.audius.resolveStream(sourceTrackId, signal);
       case 'archive':
-        return this.archive.resolveStream(sourceTrackId, signal);
+        return this.archive.resolveStream(sourceTrackId, signal, opts);
       case 'itunes':
         return this.itunes.resolveStream(sourceTrackId, signal);
       case 'addon':

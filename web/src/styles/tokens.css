@@ -1,41 +1,83 @@
 @import "tailwindcss";
 
+/*
+ * Two materials. Lacquered walls carry the music, in one of a few heritage colours
+ * chosen from the cover art (lib/light.ts). Ivory stationery (.paper) carries
+ * anything you read or fill in. Brass joins them. The colours are registered so
+ * a change of song fades across instead of snapping.
+ */
+@property --field { syntax: "<color>"; inherits: true; initial-value: #10291f; }
+@property --deep { syntax: "<color>"; inherits: true; initial-value: #0a1b14; }
+@property --raised { syntax: "<color>"; inherits: true; initial-value: #1c3a2d; }
+@property --line { syntax: "<color>"; inherits: true; initial-value: #3b5c4c; }
+@property --glow { syntax: "<color>"; inherits: true; initial-value: #24503c; }
+@property --lacquer { syntax: "<color>"; inherits: true; initial-value: #174231; }
+
 :root {
-  /* Old Money Vintage Hollywood Noir × Liquid Glass + Dynamic Song Aura */
-  --bg-canvas: #14100e;
-  --bg-elevated: #1c1512;
-  --glass-surface: rgba(24, 16, 15, 0.62);
-  --glass-strong: rgba(20, 14, 12, 0.84);
-  --glass-border: rgba(242, 234, 225, 0.11);
-  --glass-highlight: rgba(255, 248, 236, 0.14);
-  --hairline: rgba(242, 234, 225, 0.09);
+  --field: oklch(0.262 0.042 163);
+  --deep: oklch(0.198 0.033 163);
+  --raised: oklch(0.325 0.045 163);
+  --line: oklch(0.455 0.042 160);
+  --glow: oklch(0.372 0.06 162);
+  --lacquer: oklch(0.345 0.065 163);
 
-  --ink-primary: #f2eae1;
-  --ink-secondary: #cbbdb2;
-  --ink-muted: #9d8f84;
+  --accent: oklch(0.795 0.082 84);
+  --on-accent: oklch(0.235 0.03 70);
+  --ink: oklch(0.955 0.018 88);
+  --ink-2: oklch(0.872 0.025 87);
+  --ink-3: oklch(0.775 0.03 86);
+  --danger: oklch(0.785 0.105 28);
 
-  /* Burnished Champagne Brass (locked hardware & brand anchor) */
-  --brass: #d5b576;
-  --brass-hover: #e4c991;
-  --brass-soft: rgba(213, 181, 118, 0.15);
-  --brass-border: rgba(213, 181, 118, 0.44);
+  --font-display: "Libre Caslon Display", "Tiro Tamil", "Tiro Devanagari Hindi", "Tiro Telugu", "Tiro Kannada",
+    "Tiro Bangla", "Tiro Gurmukhi", "Noto Serif Malayalam", "Noto Serif Gujarati", Georgia, serif;
+  --font-text: "Libre Caslon Text", "Tiro Tamil", "Tiro Devanagari Hindi", "Tiro Telugu", "Tiro Kannada",
+    "Tiro Bangla", "Tiro Gurmukhi", "Noto Serif Malayalam", "Noto Serif Gujarati", Georgia, serif;
 
-  /* Dynamic Song Aura (updated seamlessly from album art in MeshBackdrop) */
-  --aura-rgb: 145, 42, 52;
-  --aura-border: rgba(var(--aura-rgb), 0.42);
-  --aura-soft: rgba(var(--aura-rgb), 0.22);
-  --aura-tint: rgba(var(--aura-rgb), 0.34);
-  --aura-strong: rgba(var(--aura-rgb), 0.82);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
-  --burgundy-soft: rgba(123, 27, 29, 0.26);
-  --sage-soft: rgba(108, 140, 116, 0.18);
+  transition:
+    --field 1.4s ease,
+    --deep 1.4s ease,
+    --raised 1.4s ease,
+    --line 1.4s ease,
+    --glow 1.4s ease,
+    --lacquer 1.4s ease;
+}
 
-  --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+/* Stationery: the same tokens, printed on ivory in the room's own colour. */
+.paper {
+  --field: oklch(0.948 0.019 88);
+  --deep: oklch(0.918 0.024 87);
+  --raised: oklch(0.9 0.028 86);
+  --line: oklch(0.765 0.04 83);
+  --glow: oklch(0.862 0.045 85);
+  --accent: var(--lacquer);
+  --on-accent: oklch(0.965 0.016 88);
+  --ink: oklch(0.245 0.028 62);
+  --ink-2: oklch(0.36 0.03 62);
+  --ink-3: oklch(0.455 0.032 64);
+  --danger: oklch(0.47 0.15 27);
+  background-color: var(--field);
+  color: var(--ink);
+  scrollbar-color: var(--line) transparent;
+}
 
-  --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
-  --ease-vinyl: cubic-bezier(0.16, 1, 0.3, 1);
+@theme inline {
+  --color-field: var(--field);
+  --color-deep: var(--deep);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-glow: var(--glow);
+  --color-lacquer: var(--lacquer);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-danger: var(--danger);
+  --font-sans: "Libre Franklin", "Noto Sans Tamil", "Nirmala UI", system-ui, sans-serif;
+  --font-serif: var(--font-text);
+  --radius-plate: 3px;
 }
 
 * {
@@ -47,315 +89,223 @@ body,
 #root {
   min-height: 100dvh;
   margin: 0;
-  padding: 0;
-  background-color: var(--bg-canvas);
-  color: var(--ink-primary);
-  font-family: var(--font-sans);
+}
+
+html {
+  background: var(--deep);
+  color: var(--ink);
+  font-family: "Libre Franklin", "Noto Sans Tamil", "Nirmala UI", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  html {
-    scroll-behavior: smooth;
-  }
+html {
+  scrollbar-color: var(--line) var(--deep);
 }
 
-body {
-  overflow-x: hidden;
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-stopped {
+  overflow: clip;
+}
+
+button:not(:disabled),
+[role="button"],
+label:has(input[type="checkbox"]) {
+  cursor: pointer;
 }
 
 ::selection {
-  background: rgba(213, 181, 118, 0.32);
-  color: var(--ink-primary);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
-button:focus-visible,
-a:focus-visible,
-[role="button"]:focus-visible,
-input[type="checkbox"]:focus-visible,
-input[type="radio"]:focus-visible,
-input[type="range"]:focus-visible {
-  outline: 1.5px solid var(--brass);
-  outline-offset: 2px;
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus-visible,
-textarea:focus,
-textarea:focus-visible,
-select:focus,
-select:focus-visible {
+/* Text fields show focus on their frame instead. */
+input[type="text"]:focus-visible,
+input[type="search"]:focus-visible,
+input[type="email"]:focus-visible,
+input[type="password"]:focus-visible {
   outline: none;
 }
 
-.font-serif-display {
-  font-family: var(--font-serif);
+@layer components {
+.display {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.012em;
+  line-height: 1.06;
+  text-wrap: balance;
 }
 
-.brand-wordmark {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.2em;
+/* Tamil and the other Indic scripts have tall vowel signs that need the room. */
+.display:lang(ta),
+.display:lang(hi) {
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+
+.wordmark {
+  font-family: var(--font-display);
+  letter-spacing: 0.16em;
   line-height: 1;
+  text-transform: uppercase;
 }
 
-.font-mono-num {
-  font-family: var(--font-mono);
+/* Two fine rules, the way a menu or a programme is set. */
+.double-rule {
+  height: 4px;
+  border-block: 1px solid var(--line);
+}
+
+/* Brass inlay with notched corners, set into the lacquer. */
+.inlay {
+  pointer-events: none;
+  position: absolute;
+  inset: 12px;
+  border: 30px solid transparent;
+  border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cg fill='none' stroke='%23cfb07a'%3E%3Cpath stroke-opacity='.62' d='M22.5.5h55a22 22 0 0 0 22 22v55a22 22 0 0 0-22 22h-55a22 22 0 0 0-22-22v-55a22 22 0 0 0 22-22z'/%3E%3Cpath stroke-opacity='.28' d='M26 5.5h48a22 22 0 0 0 20.5 20.5v48A22 22 0 0 0 74 94.5H26A22 22 0 0 0 5.5 74V26A22 22 0 0 0 26 5.5z'/%3E%3C/g%3E%3C/svg%3E") 30 stretch;
+}
+
+.nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* True Liquid-Glass Refraction Surfaces (tinted dynamically by current song aura) */
-.glass-panel {
-  background: linear-gradient(180deg, rgba(255, 248, 238, 0.055) 0%, rgba(255, 248, 238, 0.01) 18%, transparent 100%),
-    rgba(22, 13, 13, 0.56);
-  backdrop-filter: blur(32px) saturate(155%);
-  -webkit-backdrop-filter: blur(32px) saturate(155%);
-  border: 1px solid var(--aura-border);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 0 28px rgba(var(--aura-rgb), 0.08),
-    0 24px 64px -24px rgba(0, 0, 0, 0.72);
-  transition: border-color 900ms ease, box-shadow 900ms ease;
 }
 
-.glass-pill {
-  background: linear-gradient(180deg, rgba(255, 248, 238, 0.07) 0%, rgba(255, 248, 238, 0.01) 30%, transparent 100%),
-    rgba(19, 12, 12, 0.78);
-  backdrop-filter: blur(34px) saturate(165%);
-  -webkit-backdrop-filter: blur(34px) saturate(165%);
-  border: 1px solid var(--aura-border);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 248, 236, 0.16),
-    inset 0 0 20px rgba(var(--aura-rgb), 0.08),
-    0 20px 50px -18px rgba(0, 0, 0, 0.78);
-  transition: border-color 900ms ease, box-shadow 900ms ease;
+.scroll-area {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
 }
 
-/* Tactile Champagne Gold Hardware CTA */
-.brass-cta {
-  background: linear-gradient(180deg, #e2c58a 0%, #cca45e 100%);
-  color: #16100d;
-  border: 1px solid rgba(255, 242, 214, 0.45);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 250, 238, 0.55),
-    0 8px 24px -10px rgba(0, 0, 0, 0.65);
-  transition: transform 0.16s var(--ease-apple), filter 0.2s ease, box-shadow 0.2s ease;
-}
-
-.brass-cta:hover {
-  filter: brightness(1.06);
-}
-
-.brass-cta:active {
-  transform: translateY(1px) scale(0.985);
-}
-
-.double-bezel {
-  padding: 6px;
-  border: 1px solid var(--aura-border);
-  background: rgba(255, 246, 234, 0.025);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 248, 236, 0.1),
-    0 28px 64px -22px rgba(0, 0, 0, 0.78);
-  transition: border-color 900ms ease;
-}
-
-.double-bezel-inner {
-  border: 1px solid rgba(242, 234, 225, 0.08);
-  background: radial-gradient(circle at 22% 18%, rgba(var(--aura-rgb), 0.16), rgba(18, 12, 11, 0.94));
-}
-
-/* Old-money fine analog film grain overlay (GPU pointer-events-none) */
-.grain-overlay {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 50;
-  opacity: 0.045;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
-}
-
-.ambient-mesh-fallback {
-  background:
-    radial-gradient(62% 58% at 18% 22%, rgba(123, 27, 29, 0.24), transparent 72%),
-    radial-gradient(56% 52% at 84% 72%, rgba(213, 181, 118, 0.11), transparent 74%),
-    radial-gradient(75% 75% at 50% 50%, #1d1010 0%, #14100e 100%);
-}
-
-/* Grooved vinyl disc + giant background vinyl watermark */
-@keyframes vinyl-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.vinyl-disc {
-  background:
-    radial-gradient(circle at center,
-      rgba(213, 181, 118, 0.85) 0 3px,
-      rgba(36, 18, 18, 0.96) 3px 23%,
-      rgba(213, 181, 118, 0.48) 23% 24%,
-      #100b0b 24% 100%),
-    repeating-radial-gradient(circle at center,
-      rgba(255, 245, 232, 0.05) 0 1px,
-      transparent 1px 4.5px);
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72), inset 0 0 0 1px rgba(255, 245, 232, 0.08);
-}
-
-.vinyl-backdrop-rings {
-  background:
-    repeating-radial-gradient(circle at center,
-      rgba(242, 234, 225, 0.045) 0 1px,
-      transparent 1px 10px),
-    radial-gradient(circle at center, rgba(var(--aura-rgb), 0.12) 0 18%, transparent 65%);
-}
-
-.vinyl-spinning {
-  animation: vinyl-spin 18s linear infinite;
-}
-
-.vinyl-backdrop-spinning {
-  animation: vinyl-spin 52s linear infinite;
-}
-
-.vinyl-paused {
-  animation-play-state: paused;
-}
-
-/* Subtle rising candle/cigar smoke wisp */
-@keyframes smoke-rise {
-  0% {
-    opacity: 0;
-    transform: translateY(8px) translateX(0px) scale(0.95);
-  }
-  25% {
-    opacity: 0.42;
-  }
-  70% {
-    opacity: 0.24;
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-28px) translateX(5px) scale(1.1);
-  }
-}
-
-.smoke-wisp-1 {
-  animation: smoke-rise 7.5s ease-in-out infinite;
-}
-
-.smoke-wisp-2 {
-  animation: smoke-rise 9.5s ease-in-out 2.5s infinite;
-}
-
-@keyframes reaction-rise {
-  0% {
-    opacity: 0;
-    transform: translateY(16px) scale(0.8);
-  }
-  18% {
-    opacity: 0.95;
-    transform: translateY(-14px) scale(1.06);
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-190px) scale(0.95);
-  }
-}
-
-.reaction-float {
-  animation: reaction-rise 2.4s var(--ease-vinyl) forwards;
-}
-
-/* Aura-reactive scrubbers */
-input[type="range"].brass-range {
+/* ── Range inputs: a filled track, driven by --fill ───────────────────── */
+.slider {
   -webkit-appearance: none;
   appearance: none;
+  width: 100%;
+  height: 24px;
   background: transparent;
   cursor: pointer;
   touch-action: none;
 }
 
-input[type="range"].brass-range::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 9999px;
-  background: rgba(242, 234, 225, 0.16);
+.slider:disabled {
+  cursor: default;
 }
 
-input[type="range"].brass-range::-webkit-slider-thumb {
+.slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 6px;
+  background: linear-gradient(to right, var(--ink) var(--fill, 0%), color-mix(in oklab, var(--ink) 22%, transparent) var(--fill, 0%));
+}
+
+.slider::-moz-range-track {
+  height: 6px;
+  border-radius: 6px;
+  background: linear-gradient(to right, var(--ink) var(--fill, 0%), color-mix(in oklab, var(--ink) 22%, transparent) var(--fill, 0%));
+}
+
+.slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 13px;
-  height: 13px;
-  margin-top: -4.5px;
-  border-radius: 9999px;
-  background: var(--brass);
-  border: 1.5px solid rgba(20, 16, 14, 0.85);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
-  transition: transform 0.2s var(--ease-apple);
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--ink);
+  transition: transform 0.2s var(--ease-out);
 }
 
-input[type="range"].brass-range:hover::-webkit-slider-thumb {
+.slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.slider:not(:disabled):hover::-webkit-slider-thumb {
   transform: scale(1.25);
 }
 
-input[type="range"].brass-range::-moz-range-track {
-  height: 4px;
-  border-radius: 9999px;
-  background: rgba(242, 234, 225, 0.16);
+/* ── The record, used flat in the room and on room sleeves ─────────────── */
+.vinyl {
+  border-radius: 50%;
+  background:
+    conic-gradient(from 20deg, transparent 0 8%, rgb(255 255 255 / 0.17) 14%, transparent 21% 50%, rgb(255 255 255 / 0.11) 63%, transparent 72%),
+    repeating-radial-gradient(circle, #14161b 0 1.5px, #0a0b0e 1.5px 3px);
 }
 
-input[type="range"].brass-range::-moz-range-thumb {
-  width: 13px;
-  height: 13px;
-  border-radius: 9999px;
-  background: var(--brass);
-  border: 1.5px solid rgba(20, 16, 14, 0.85);
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
+/* 33 and a third turns a minute, like the real thing. */
+.spin {
+  animation: spin 1.8s linear infinite;
 }
 
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+.spin[data-paused="true"] {
+  animation-play-state: paused;
 }
 
-/* Calm custom scrollbar */
-.thin-scroll::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+/* ── Reactions float up from whoever sent them ─────────────────────────── */
+@keyframes float-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.4) rotate(-12deg);
+  }
+  16% {
+    opacity: 1;
+    transform: translate3d(0, -14px, 0) scale(1.15) rotate(6deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift, 0), -230px, 0) scale(1) rotate(-8deg);
+  }
 }
 
-.thin-scroll::-webkit-scrollbar-track {
-  background: transparent;
+.float-up {
+  animation: float-up 2.4s var(--ease-out) forwards;
 }
 
-.thin-scroll::-webkit-scrollbar-thumb {
-  background: rgba(242, 234, 225, 0.14);
-  border-radius: 9999px;
+@keyframes blink {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
 }
 
-.thin-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(213, 181, 118, 0.42);
+.typing-dot {
+  animation: blink 1.1s infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vinyl-spinning,
-  .vinyl-backdrop-spinning,
-  .smoke-wisp-1,
-  .smoke-wisp-2 {
+  .spin,
+  .typing-dot {
     animation: none;
   }
-  .reaction-float {
+  .float-up {
     animation: none;
-    opacity: 0;
+    opacity: 1;
+  }
+  :root {
+    transition: none;
   }
 }

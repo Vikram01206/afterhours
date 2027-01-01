@@ -16,6 +16,10 @@ export interface UnifiedTrack {
   formatLabel: string;
   uploadedBy?: string | null;
   fromAutoplay?: boolean;
+  /** Set when a real lossless file exists for this track, e.g. "FLAC" or "FLAC 24/96". */
+  losslessLabel?: string | null;
+  /** Why the room was offered this track, e.g. "Goes with ODESZA". */
+  reason?: string | null;
 }
 
 export interface RoomMember {
@@ -176,6 +180,7 @@ export interface RoomSnapshot {
   uploads: UnifiedTrack[];
   history: RoomHistoryEntry[];
   activity: RoomActivity[];
+  picks: UnifiedTrack[];
   serverMs: number;
 }
 
@@ -194,6 +199,10 @@ export interface LyricsPayload {
   synced: boolean;
   ttml: string | null;
   plainText: string | null;
+  /** Language of the words when it is an Indian one, e.g. "ta". */
+  language?: string | null;
+  /** True when word timing was worked out from line timing rather than supplied. */
+  estimated?: boolean;
   error?: string;
 }
 
@@ -201,7 +210,7 @@ export type ControlAction =
   | { action: 'play'; positionMs?: number }
   | { action: 'pause'; positionMs?: number }
   | { action: 'seek'; positionMs: number }
-  | { action: 'next' }
+  | { action: 'next'; trackId?: string }
   | { action: 'previous' }
   | { action: 'setTrack'; track: UnifiedTrack; positionMs?: number; isPlaying?: boolean }
   | { action: 'setQueue'; items: UnifiedTrack[]; queueIndex: number }
@@ -233,7 +242,9 @@ export type WsClientFrame =
   | { type: 'doodle.drawing'; isDrawing: boolean }
   | { type: 'doodle.undo'; strokeId?: string }
   | { type: 'doodle.clear' }
-  | { type: 'lyric.pin'; trackId: string; lineTimeMs: number; text: string };
+  | { type: 'lyric.pin'; trackId: string; lineTimeMs: number; text: string }
+  | { type: 'picks.refresh' }
+  | { type: 'picks.dismiss'; trackId: string };
 
 export type WsServerFrame =
   | { type: 'welcome'; you: RoomMember; room: RoomSnapshot; serverMs: number }
@@ -249,13 +260,14 @@ export type WsServerFrame =
   | { type: 'chat.message'; message: ChatMessage }
   | { type: 'chat.typing'; memberId: string; displayName: string; isTyping: boolean }
   | { type: 'chat.cleared' }
-  | { type: 'reaction'; id: string; symbol: string; by: string; atMs: number }
+  | { type: 'reaction'; id: string; symbol: string; by: string; memberId: string; atMs: number }
   | { type: 'doodle.patch'; op: 'stroke'; stroke: DoodleStroke }
   | { type: 'doodle.patch'; op: 'undo'; strokeId: string }
   | { type: 'doodle.patch'; op: 'clear' }
   | { type: 'doodle.drawing'; memberId: string; displayName: string; isDrawing: boolean }
   | { type: 'lyric.pins'; trackId: string; pins: LyricPin[] }
   | { type: 'activity'; entry: RoomActivity }
+  | { type: 'picks'; picks: UnifiedTrack[]; loading: boolean }
   | { type: 'error'; error: string; message: string }
   | { type: 'bye'; reason: 'kicked' | 'closed' };
 

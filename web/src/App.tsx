@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
-import { LobbyPage } from './pages/LobbyPage';
-import { RoomPage } from './pages/RoomPage';
 import { useRoomStore } from './state/useRoomStore';
+
+const loadRoom = () => import('./room/RoomPage');
+const HomePage = lazy(() => import('./home/HomePage').then((m) => ({ default: m.HomePage })));
+const RoomPage = lazy(() => loadRoom().then((m) => ({ default: m.RoomPage })));
 
 function roomCodeFromPath(): string | null {
   const match = /^\/room\/([^/]+)/i.exec(window.location.pathname);
@@ -23,6 +25,15 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  useEffect(() => {
+    // Have the room ready before anyone asks for it, so the needle can drop straight away.
+    const t = setTimeout(() => {
+      void loadRoom();
+      void import('./three/needleScene');
+    }, 2500);
+    return () => clearTimeout(t);
+  }, []);
+
   const enterRoom = (code: string) => {
     const upper = code.toUpperCase();
     window.history.pushState({}, '', `/room/${encodeURIComponent(upper)}`);
@@ -36,7 +47,9 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user" transition={{ type: 'spring', stiffness: 320, damping: 28 }}>
-      {activeCode ? <RoomPage code={activeCode} onLeave={leaveToLobby} /> : <LobbyPage onEnterRoom={enterRoom} />}
+      <Suspense fallback={<div className="min-h-dvh bg-field" aria-busy="true" />}>
+        {activeCode ? <RoomPage code={activeCode} onLeave={leaveToLobby} /> : <HomePage onEnterRoom={enterRoom} />}
+      </Suspense>
     </MotionConfig>
   );
 }
