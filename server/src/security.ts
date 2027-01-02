@@ -28,6 +28,8 @@ export function isPrivateOrReservedIp(raw: string): boolean {
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
     if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a === 192 && b === 0) return true; // Protocol assignments and documentation
+    if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking
     if (a >= 224) return true; // Multicast / reserved
     return false;
   }
@@ -37,6 +39,7 @@ export function isPrivateOrReservedIp(raw: string): boolean {
     if (ip.startsWith('fc') || ip.startsWith('fd')) return true; // ULA fc00::/7
     if (ip.startsWith('fe8') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb')) return true; // fe80::/10
     if (ip.startsWith('ff')) return true; // Multicast
+    if (ip.startsWith('64:ff9b') || ip.startsWith('2002:')) return true; // An IPv4 address in disguise
     return false;
   }
 
@@ -75,6 +78,20 @@ export async function validatePublicHttpUrl(rawUrl: string): Promise<URL | null>
   } catch {
     return null;
   }
+}
+
+/**
+ * Fetch something from the internet, checking every address it is passed on to. A public
+ * site could otherwise answer "go and look at 169.254.169.254" and be obeyed.
+ */
+export async function fetchPublic(url: URL, init: RequestInit, hops = 5): Promise<Response> {
+  const res = await fetch(url, { ...init, redirect: 'manual' });
+  const next = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+  if (!next) return res;
+  await res.body?.cancel();
+  const safe = hops > 0 ? await validatePublicHttpUrl(new URL(next, url).toString()) : null;
+  if (!safe) throw new Error('The source sent us somewhere we do not go.');
+  return fetchPublic(safe, init, hops - 1);
 }
 
 /** Strictly sniffs audio container magic bytes — rejects non-audio files even with audio extensions. */

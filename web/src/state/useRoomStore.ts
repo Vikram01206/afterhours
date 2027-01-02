@@ -36,6 +36,7 @@ import { ambientBed, type AmbientMode } from '../audio/ambient';
 import { apiUrl, wsUrl } from '../config';
 import { keepLine, keptLine } from '../lib/lyricLines';
 import { usePrefs } from '../lib/prefs';
+import { giveUpSeat, keepSeat, seatIn, type Seat } from '../lib/seats';
 
 function isEmbedTrack(track: UnifiedTrack | null | undefined, youtubeMode: 'stream' | 'embed'): boolean {
   return Boolean(track && track.source === 'youtube' && youtubeMode === 'embed');
@@ -84,8 +85,6 @@ export interface RoomStoreState {
   authUser: AuthUser | null;
   authToken: string | null;
   initAuth: () => Promise<void>;
-  register: (opts: { email: string; displayName: string; password: string }) => Promise<void>;
-  login: (opts: { email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
 
   // Lobby
@@ -151,6 +150,8 @@ export interface RoomStoreState {
 
   // Lyrics
   lyrics: LyricsPayload | null;
+  /** The song those words belong to. They stay a moment longer than it does, so the page does not jump. */
+  lyricsFor: string | null;
   lyricsLoading: boolean;
   lyricOffsetSec: number;
   /** How these words were lined up with this recording. Null while there are no words. */
@@ -228,6 +229,8 @@ let pingInterval: ReturnType<typeof setInterval> | null = null;
 let syncInterval: ReturnType<typeof setInterval> | null = null;
 let anchorTimer: ReturnType<typeof setTimeout> | null = null;
 let wsLoopId = 0;
+/** Called once the room has let us in. */
+let onWelcome: (() => void) | null = null;
 let lastFetchedLyricsTrackId: string | null = null;
 /** The next song we last told the server is loaded here. */
 let toldPrepared: string | null = null;
@@ -670,6 +673,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           connection: 'live',
           error: null,
         });
+        onWelcome?.();
         alignAudioWithRoom();
         return;
       }
@@ -873,6 +877,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         return;
       }
       case 'bye': {
+        giveUpSeat(get().code ?? '');
         get().leaveRoom();
         set({ error: frame.reason === 'kicked' ? 'The host removed you from the room.' : 'This room was closed.' });
         return;
@@ -915,8 +920,14 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (id !== wsLoopId || socket !== ws) return;
+        // The same seat was taken from another tab. Fighting over it would throw both out in turns.
+        if (event.reason === 'replaced') {
+          get().leaveRoom();
+          set({ error: 'You opened this room in another tab, so this one has left.' });
+          return;
+        }
         clearTimers();
         socket = null;
         clock.reset();
@@ -926,6 +937,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
           void fetch(apiUrl(`/api/rooms/${encodeURIComponent(code)}/session`), { headers: { Authorization: `Bearer ${token}` } })
             .then((res) => {
               if (id !== wsLoopId || (res.status !== 401 && res.status !== 404)) return;
+              giveUpSeat(code);
               get().leaveRoom();
               set({ error: 'Your place in this room has run out. Go in again to carry on.' });
             })
@@ -941,8 +953,50 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     open();
   }
 
+  /** Take the seat we had before, if the room still has it. False when it does not. */
+  async function takeSeatAgain(code: string, seat: Seat): Promise<boolean> {
+    try {
+      const res = await fetchWithTimeout(
+        apiUrl(`/api/rooms/${encodeURIComponent(code)}/session`),
+        { headers: { Authorization: `Bearer ${seat.token}` } },
+        5000,
+      );
+      if (!res.ok) {
+        giveUpSeat(code);
+        return false;
+      }
+    } catch {
+      return false;
+    }
+    clock.reset();
+    lastFetchedLyricsTrackId = null;
+    const letIn = new Promise<boolean>((resolve) => {
+      const late = setTimeout(() => resolve(false), 5000);
+      onWelcome = () => {
+        clearTimeout(late);
+        resolve(true);
+      };
+    });
+    set({ token: seat.token, displayName: seat.name, lyrics: null, locallyPaused: false, unreadChatCount: 0, chatVisible: false });
+    connectSocket(code, seat.token);
+    const ok = await letIn;
+    onWelcome = null;
+    if (!ok) {
+      get().leaveRoom();
+      return false;
+    }
+    try {
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, token: seat.token, displayName: seat.name } satisfies SavedSession));
+    } catch {
+      // Private mode
+    }
+    keepSeat(code, seat);
+    return true;
+  }
+
   function adoptJoin(data: JoinRoomResponse, displayName: string): string {
     const saved: SavedSession = { code: data.code, token: data.token, displayName };
+    keepSeat(data.code, { token: data.token, name: displayName });
     try {
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(saved));
       if (data.you.isHost) {
@@ -1039,48 +1093,6 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         // Keep token for retry when server returns
       }
     },
-    register: async (opts) => {
-      const res = await fetch(apiUrl('/api/auth/register'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(opts),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message ?? 'Could not create account');
-      }
-      const data = (await res.json()) as AuthResponse;
-      try {
-        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
-        localStorage.setItem(PROFILE_KEY, data.user.displayName);
-      } catch {
-        // Ignore
-      }
-      set({ authUser: data.user, authToken: data.token, displayName: data.user.displayName });
-      get().pushToast({ title: `Welcome, ${data.user.displayName}`, subtitle: 'Rooms you create are now saved', tone: 'brass' });
-      void get().fetchRooms();
-    },
-    login: async (opts) => {
-      const res = await fetch(apiUrl('/api/auth/login'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(opts),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message ?? 'Sign in failed');
-      }
-      const data = (await res.json()) as AuthResponse;
-      try {
-        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
-        localStorage.setItem(PROFILE_KEY, data.user.displayName);
-      } catch {
-        // Ignore
-      }
-      set({ authUser: data.user, authToken: data.token, displayName: data.user.displayName });
-      get().pushToast({ title: `Signed in as ${data.user.displayName}`, tone: 'brass' });
-      void get().fetchRooms();
-    },
     logout: async () => {
       const token = get().authToken;
       if (token) {
@@ -1170,6 +1182,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
     ambientVolume: 0.28,
 
     lyrics: null,
+    lyricsFor: null,
     lyricsLoading: false,
     lyricOffsetSec: 0,
     setLyricOffsetSec: (sec) => set({ lyricOffsetSec: sec }),
@@ -1294,11 +1307,15 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
 
     joinRoom: async (code, displayName, password) => {
       refreshBackendCapabilities();
+      const clean = code.trim().toUpperCase();
+      const seat = seatIn(clean);
+      if (seat?.name === displayName && (await takeSeatAgain(clean, seat))) return get().code ?? clean;
       const reqStartMs = clock.nowMs();
       const res = await fetchWithTimeout(apiUrl(`/api/rooms/${encodeURIComponent(code.trim().toUpperCase())}/join`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ displayName, ...(password ? { password } : {}) }),
+        // The old seat, when it is only the name that changed.
+        body: JSON.stringify({ displayName, ...(password ? { password } : {}), ...(seat ? { seat: seat.token } : {}) }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
@@ -1598,6 +1615,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         if (get().playback.track?.id === track.id) {
           set({
             lyrics: payload,
+            lyricsFor: track.id,
             lyricAnchors: payload.ttml ? (payload.anchors ?? keptLine(track.id, payload.sourceId)) : null,
             lyricsShared: payload.anchors !== undefined,
             lyricsLoading: false,
@@ -1605,7 +1623,7 @@ export const useRoomStore = create<RoomStoreState>()((set, get) => {
         }
       } catch {
         if (get().playback.track?.id === track.id) {
-          set({ lyrics: null, lyricAnchors: null, lyricsLoading: false });
+          set({ lyrics: null, lyricsFor: track.id, lyricAnchors: null, lyricsLoading: false });
         }
       }
     },

@@ -61,6 +61,8 @@ interface MemberSession {
   preparedTrackId: string | null;
   /** The last chat message this person has seen. */
   seenMessageId: string | null;
+  /** Started this room, so is its host whenever they are in it. */
+  starter: boolean;
 }
 
 interface LiveRoom {
@@ -322,7 +324,8 @@ export class RoomManager {
 
   private toSummary(room: LiveRoom, now = Date.now()): RoomSummary {
     const host = [...room.members.values()].find((s) => s.member.isHost);
-    const members = [...room.members.values()].map((s) => ({
+    // Only who is there now, not everyone who has looked in lately.
+    const members = [...room.members.values()].filter((s) => s.member.connected).map((s) => ({
       displayName: s.member.displayName,
       avatarColor: s.member.avatarColor,
       isHost: s.member.isHost,
@@ -359,18 +362,10 @@ export class RoomManager {
       return b.lastActiveAtMs - a.lastActiveAtMs;
     });
     const publicRooms = sorted.filter((r) => r.isPublic).slice(0, 24).map((r) => this.toSummary(r, now));
-    const tokenSet = new Set(hostTokens);
+    // Asked once for all of them: a lookup per room and token would let one visitor keep the server busy.
+    const started = new Set(this.store.roomsStartedBy([...new Set(hostTokens)].map(hashSessionToken)));
     const myRooms = sorted
-      .filter((r) => {
-        if (ownerUserId && r.ownerUserId === ownerUserId) return true;
-        if (tokenSet.size === 0) return false;
-        for (const tok of tokenSet) {
-          if (r.members.get(r.tokens.get(tok) ?? '')?.member.isHost) return true;
-          // Whoever started the room still owns it after leaving, or after a restart.
-          if (this.store.getSession(r.code, hashSessionToken(tok))?.isHost) return true;
-        }
-        return false;
-      })
+      .filter((r) => started.has(r.code) || (ownerUserId && r.ownerUserId === ownerUserId))
       .map((r) => this.toSummary(r, now));
     return { rooms: publicRooms, myRooms };
   }
@@ -427,17 +422,15 @@ export class RoomManager {
     this.recordActivity(room, 'history_clear', actorName, 'cleared song history');
   }
 
-  private canManageRoom(room: LiveRoom, actor: { userId?: string | null; roomToken?: string | null }): boolean {
+  /** Whoever started the room, and nobody standing in for them. */
+  private startedRoom(room: LiveRoom, actor: { userId?: string | null; roomToken?: string | null }): boolean {
     if (actor.userId && room.ownerUserId && actor.userId === room.ownerUserId) return true;
-    if (actor.roomToken) {
-      const hosting = this.sessionFor(room, actor.roomToken)?.member.isHost;
-      const startedIt = this.store.getSession(room.code, hashSessionToken(actor.roomToken))?.isHost;
-      if (hosting || startedIt) {
-        // On owned rooms, prefer owner for delete/update unless no owner exists
-        return !room.ownerUserId || (actor.userId ? actor.userId === room.ownerUserId : false);
-      }
-    }
-    return false;
+    return Boolean(actor.roomToken && this.store.getSession(room.code, hashSessionToken(actor.roomToken))?.isHost);
+  }
+
+  private canManageRoom(room: LiveRoom, actor: { userId?: string | null; roomToken?: string | null }): boolean {
+    if (this.startedRoom(room, actor)) return true;
+    return Boolean(actor.roomToken && this.sessionFor(room, actor.roomToken)?.member.isHost);
   }
 
   async updateRoom(
@@ -461,6 +454,10 @@ export class RoomManager {
     if (!this.canManageRoom(room, actor)) {
       throw Object.assign(new Error('Only the room owner or host can edit this room.'), { statusCode: 403 });
     }
+    const keys = patch.password !== undefined || patch.clearPassword !== undefined || patch.isPublic !== undefined || patch.maxMembers !== undefined;
+    if (keys && !this.startedRoom(room, actor)) {
+      throw Object.assign(new Error('Only whoever started the room can change who gets in.'), { statusCode: 403 });
+    }
     if (typeof patch.name === 'string' && patch.name.trim()) room.name = patch.name.trim().slice(0, 60);
     if (typeof patch.description === 'string') room.description = patch.description.trim().slice(0, 160);
     if (typeof patch.isPublic === 'boolean') room.isPublic = patch.isPublic;
@@ -468,6 +465,7 @@ export class RoomManager {
       room.passwordHash = null;
     } else if (typeof patch.password === 'string' && patch.password.trim().length >= 4) {
       room.passwordHash = await hashPassword(patch.password.trim());
+      this.forgetAbsent(room);
     }
     if (typeof patch.hostOnlyControl === 'boolean') room.hostOnlyControl = patch.hostOnlyControl;
     if (typeof patch.doodleLocked === 'boolean') room.doodleLocked = patch.doodleLocked;
@@ -499,8 +497,8 @@ export class RoomManager {
   async deleteRoom(rawCode: string, actor: { userId?: string | null; roomToken?: string | null }): Promise<void> {
     const room = this.getRoom(rawCode);
     if (!room) throw Object.assign(new Error('Room not found'), { statusCode: 404 });
-    if (!this.canManageRoom(room, actor)) {
-      throw Object.assign(new Error('Only the room owner or host can delete this room.'), { statusCode: 403 });
+    if (!this.startedRoom(room, actor)) {
+      throw Object.assign(new Error('Only whoever started the room can delete it.'), { statusCode: 403 });
     }
     if (room.ballotLockTimer) clearTimeout(room.ballotLockTimer);
     if (room.trackEndTimer) clearTimeout(room.trackEndTimer);
@@ -564,11 +562,30 @@ export class RoomManager {
   async joinRoom(
     rawCode: string,
     rawDisplayName: string,
-    opts: { forceHost?: boolean; password?: string } = {},
+    opts: { forceHost?: boolean; password?: string; seat?: string } = {},
   ): Promise<JoinRoomResponse> {
     const code = cleanRoomCode(rawCode);
     const room = this.rooms.get(code);
     if (!room) throw Object.assign(new Error('Room not found'), { statusCode: 404, code: 'not_found' });
+
+    // Back again, under another name perhaps: the same place, not a second one. They were let in
+    // before, so they do not need the password again.
+    const before = opts.forceHost ? null : this.sessionFor(room, opts.seat);
+    if (before) {
+      const name = rawDisplayName.trim().slice(0, 32) || 'Listener';
+      before.member.displayName = name;
+      before.member.avatarColor = avatarColorFor(name);
+      this.store.saveSession({
+        roomCode: room.code,
+        tokenHash: hashSessionToken(before.token),
+        memberId: before.member.memberId,
+        displayName: name,
+        isHost: before.starter,
+        joinedAtMs: before.member.joinedAtMs,
+      });
+      const at = Date.now();
+      return { code: room.code, token: before.token, you: before.member, room: this.snapshotOf(room, at), serverMs: at };
+    }
 
     if (!opts.forceHost && room.passwordHash) {
       const candidate = opts.password ?? '';
@@ -594,14 +611,13 @@ export class RoomManager {
     const displayName = rawDisplayName.trim().slice(0, 32) || 'Listener';
     const memberId = randomUUID();
     const token = randomBytes(24).toString('base64url');
-    const hasHost = [...room.members.values()].some(
-      (s) => s.member.isHost && (s.member.connected || now - s.member.joinedAtMs < 30_000),
-    );
+    const hasHost = this.hostMemberId(room) !== null;
     const member: RoomMember = {
       memberId,
       displayName,
       avatarColor: avatarColorFor(displayName),
       isHost: Boolean(opts.forceHost) || !hasHost,
+      startedRoom: Boolean(opts.forceHost),
       connected: false,
       joinedAtMs: now,
       lastSeenMs: now,
@@ -609,6 +625,7 @@ export class RoomManager {
 
     room.members.set(memberId, {
       member,
+      starter: Boolean(opts.forceHost),
       token,
       socket: null,
       lastDoodleAtMs: 0,
@@ -658,10 +675,12 @@ export class RoomManager {
         displayName: saved.displayName,
         avatarColor: avatarColorFor(saved.displayName),
         isHost: saved.isHost && !this.hostMemberId(room),
+        startedRoom: saved.isHost,
         connected: false,
         joinedAtMs: saved.joinedAtMs,
         lastSeenMs: Date.now(),
       },
+      starter: saved.isHost,
       token,
       socket: null,
       lastDoodleAtMs: 0,
@@ -684,7 +703,8 @@ export class RoomManager {
     session.preparedTrackId = null;
     session.member.connected = true;
     session.member.lastSeenMs = now;
-    if (!this.hostMemberId(room)) {
+    // Somebody may have stood in while whoever started the room was away.
+    if (session.starter || !this.hostMemberId(room)) {
       for (const s of room.members.values()) s.member.isHost = false;
       session.member.isHost = true;
     }
@@ -727,8 +747,9 @@ export class RoomManager {
       }
     });
 
-    socket.on('close', () => {
+    socket.on('close', (_code, reason) => {
       if (session.socket !== socket) return;
+      const saidGoodbye = String(reason ?? '') === 'leave';
       session.socket = null;
       session.member.connected = false;
       session.member.lastSeenMs = Date.now();
@@ -736,7 +757,13 @@ export class RoomManager {
       // Remove disconnected member's skip vote
       room.ballot.skipVoteIds = room.ballot.skipVoteIds.filter((id) => id !== session.member.memberId);
       // A host who only refreshed, or went through a tunnel, is back in a moment.
-      if (session.member.isHost) setTimeout(() => this.handOverHost(room, session), HOST_BACK_MS + 200).unref?.();
+      if (session.member.isHost && !saidGoodbye) setTimeout(() => this.handOverHost(room, session), HOST_BACK_MS + 200).unref?.();
+      if (saidGoodbye) {
+        this.handOverHost(room, session);
+        // Their place is kept on disk, so they get the same one when they come back.
+        room.members.delete(session.member.memberId);
+        room.tokens.delete(session.token);
+      }
       this.broadcastMembers(room);
       this.broadcast(
         room,
@@ -962,6 +989,19 @@ export class RoomManager {
     }
     this.recordActivity(room, 'ballot_locked', by, `locked "${winner.track.title}" next`);
     return winner;
+  }
+
+  /** A new password is for new visitors and old ones alike. Only who is in the room now may stay. */
+  private forgetAbsent(room: LiveRoom): void {
+    for (const [id, s] of room.members) {
+      if (s.member.connected || s.starter) continue;
+      room.members.delete(id);
+      room.tokens.delete(s.token);
+    }
+    this.store.deleteGuestSessions(
+      room.code,
+      [...room.members.values()].map((s) => hashSessionToken(s.token)),
+    );
   }
 
   /** The host has really gone, so somebody who is still here takes over. */
@@ -1380,6 +1420,8 @@ export class RoomManager {
       }
       case 'lyric.line': {
         if (lockedForUser) return;
+        // Every room gets these timings, so only for the song this room is hearing.
+        if (room.playback.track?.id !== frame.trackId) return;
         const anchors = frame.anchors.map((a) => ({ songMs: Math.round(a.songMs), lyricMs: Math.round(a.lyricMs) }));
         this.store.saveLyricAnchors(frame.trackId, frame.sourceId, anchors);
         this.broadcast(room, { type: 'lyric.line', trackId: frame.trackId, sourceId: frame.sourceId, anchors, by: session.member.displayName });
@@ -1831,7 +1873,8 @@ export class RoomManager {
       }
     }
     const cutoff = now - KEEP_EMPTY_ROOMS_MS;
-    const expired = this.store.listExpiredRooms(cutoff);
+    // A room where nothing was ever played was most likely a try, or somebody filling the disk.
+    const expired = this.store.listExpiredRooms(cutoff, now - 24 * 60 * 60_000);
     for (const code of expired) {
       const live = this.rooms.get(code);
       if (live && this.connectedCount(live) > 0) continue;

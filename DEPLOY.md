@@ -43,6 +43,8 @@ ALLOWED_ORIGINS=https://your-app.vercel.app
 ```
 *(Redeploy backend once after setting `ALLOWED_ORIGINS`.)*
 
+Uploaded files get 300 MB altogether and 150 MB a room, so they can never fill a 500 MB volume. With a bigger one, raise `MAX_STORAGE_MB` and `MAX_ROOM_STORAGE_MB`.
+
 ## Optional: Add BitChord-Compatible Lossless Addons
 ```env
 AFTERHOURS_ADDONS=[{"id":"lossless","name":"My Addon","baseUrl":"https://..."}]

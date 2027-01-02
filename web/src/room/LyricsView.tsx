@@ -58,6 +58,8 @@ export function LyricsView() {
   const track = useRoomStore((s) => s.playback.track);
   const lyrics = useRoomStore((s) => s.lyrics);
   const loading = useRoomStore((s) => s.lyricsLoading);
+  // The last song's words are never shown over this one, not even while looking for its own.
+  const stale = useRoomStore((s) => Boolean(s.lyrics?.ttml) && s.lyricsFor !== (s.playback.track?.id ?? null));
   const pins = useRoomStore((s) => s.lyricPins);
   const playhead = useRoomStore((s) => s.playheadSec);
   const isPlaying = useRoomStore((s) => s.playback.isPlaying);
@@ -166,7 +168,7 @@ export function LyricsView() {
   }, [isPlaying, offset, anchors, lyrics?.ttml]);
 
   const timed = Boolean(lyrics?.synced || lyrics?.guessed);
-  const canLineUp = timed && anchors !== null && !(shared && locked);
+  const canLineUp = timed && !stale && anchors !== null && !(shared && locked);
   const lined = (anchors?.length ?? 0) > 0;
   // Nobody knows if these fit this recording, so say so and offer the fix.
   const unsure = canLineUp && !lined && Boolean(lyrics?.guessed || lyrics?.otherCut);
@@ -177,14 +179,15 @@ export function LyricsView() {
         className="relative min-h-0 flex-1"
         style={{ maskImage: 'linear-gradient(to bottom, transparent, #000 12%, #000 82%, transparent)' }}
       >
-        {!lyrics?.ttml && (
-          <p className="flex h-full items-center justify-center px-8 text-center text-lg text-ink-2">
-            {!track ? 'Put a song on and the words show up here.' : loading ? 'Looking for the words.' : 'No lyrics for this one. Just listen.'}
+        {(!lyrics?.ttml || stale) && (
+          <p className="absolute inset-0 flex h-full items-center justify-center px-8 text-center text-lg text-ink-2">
+            {!track ? 'Put a song on and the words show up here.' : loading || stale ? 'Looking for the words.' : 'No lyrics for this one. Just listen.'}
           </p>
         )}
         <div
           ref={host}
-          className={lyrics?.ttml ? 'h-full w-full' : 'hidden'}
+          aria-hidden={stale || undefined}
+          className={!lyrics?.ttml ? 'hidden' : stale ? 'invisible h-full w-full' : 'h-full w-full'}
           style={{ '--lyric-size': 'clamp(26px, 2.9vw, 46px)' } as React.CSSProperties}
         />
       </div>

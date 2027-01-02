@@ -1,4 +1,5 @@
 import { createReadStream, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import {
@@ -17,6 +18,8 @@ export interface StorageStat {
 
 export interface StorageAdapter {
   putBuffer(key: string, data: Buffer, contentType?: string): Promise<void>;
+  /** Store a file without holding all of it in memory. */
+  putFile(key: string, path: string, contentType?: string): Promise<void>;
   stat(key: string): Promise<StorageStat | null>;
   createReadStream(key: string, range?: { start: number; end: number }): Readable | Promise<Readable>;
   delete(key: string): Promise<void>;
@@ -60,6 +63,12 @@ export class LocalDiskStorage implements StorageAdapter {
     const filePath = this.safePath(key);
     mkdirSync(dirname(filePath), { recursive: true });
     writeFileSync(filePath, data);
+  }
+
+  async putFile(key: string, path: string): Promise<void> {
+    const filePath = this.safePath(key);
+    mkdirSync(dirname(filePath), { recursive: true });
+    await copyFile(path, filePath);
   }
 
   async stat(key: string): Promise<StorageStat | null> {
@@ -173,6 +182,18 @@ export class S3ObjectStorage implements StorageAdapter {
         Key: safeKey,
         Body: data,
         ContentLength: data.byteLength,
+        ...(contentType ? { ContentType: contentType } : {}),
+      }),
+    );
+  }
+
+  async putFile(key: string, path: string, contentType?: string): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: sanitizeStorageKey(key),
+        Body: createReadStream(path),
+        ContentLength: statSync(path).size,
         ...(contentType ? { ContentType: contentType } : {}),
       }),
     );

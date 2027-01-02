@@ -10,6 +10,7 @@ import { CodeInput } from '../components/CodeInput';
 import { ThemeButton } from '../components/ThemeButton';
 import { Crate } from './Crate';
 import { Journey } from './Journey';
+import { seatIn } from '../lib/seats';
 import { gsap, reducedMotion, scrollToEl, startSmoothScroll } from '../lib/smooth';
 
 const PROMISE = 'Queue it. Vote on it. Sing the words together. Draw on the walls. Nobody has to hold the aux.';
@@ -80,7 +81,8 @@ export function HomePage({ onEnterRoom }: { onEnterRoom: (code: string) => void 
       setJoinError('Type the room code your friend sent you.');
       return;
     }
-    if (known?.hasPassword && !pass) {
+    // Someone who has been let in before does not have to say the password again.
+    if (known?.hasPassword && !pass && !seatIn(clean)) {
       setLocked({ code: clean, name: known.name });
       setPassword('');
       setPasswordError(null);

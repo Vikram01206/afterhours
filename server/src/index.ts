@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createWriteStream, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { createWriteStream, existsSync, rmSync, statSync } from 'node:fs';
+import { mkdir, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
@@ -10,7 +10,7 @@ import Fastify, { type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { parseFile } from 'music-metadata';
 import { z } from 'zod';
 import { SYNC_CONSTANTS, isStreamableTrackSource, type TrackSource } from '@afterhours/shared';
@@ -23,9 +23,10 @@ import { RecoEngine } from './reco/engine.js';
 import { ItunesSongFacts } from './reco/facts.js';
 import { DeezerSimilarMusic } from './reco/similar.js';
 import { audioLabel } from './audioLabel.js';
-import { generateAuthToken, hashSessionToken, makeUserRecord, verifyPassword } from './auth.js';
+import { hashSessionToken } from './auth.js';
 import {
   RateLimiter,
+  fetchPublic,
   sniffAudioMagic,
   sniffImageMagic,
   validatePublicHttpUrl,
@@ -39,8 +40,31 @@ const DATA_DIR = resolve(
 const DB_PATH = resolve(DATA_DIR, 'afterhours.sqlite');
 const UPLOAD_ROOT = resolve(DATA_DIR, 'storage');
 const MAX_UPLOADS_PER_ROOM = 40;
+const ROLL_CALL_MS = 15_000;
 const MAX_COVER_BYTES = 2 * 1024 * 1024;
 const MAX_ARTWORK_PROXY_BYTES = 5 * 1024 * 1024;
+const MB = 1024 * 1024;
+/** Uploads share the disk with the rooms. A full disk would stop everything, so they only get part of it. */
+const MAX_STORED_MB = Number(process.env.MAX_STORAGE_MB) || 300;
+const MAX_ROOM_MB = Number(process.env.MAX_ROOM_STORAGE_MB) || 150;
+const MAX_UPLOADS_AT_ONCE = 3;
+
+/** For when this server also serves the website itself. On Vercel the same rules are in vercel.json. */
+const PAGE_CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://www.youtube.com https://s.ytimg.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' https: data: blob:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self' ws: wss:",
+  'frame-src https://www.youtube.com https://www.youtube-nocookie.com',
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
 
 const PLATFORM_ORIGINS = [
   process.env.PUBLIC_ORIGIN ? process.env.PUBLIC_ORIGIN.trim() : null,
@@ -53,30 +77,19 @@ const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
   ? [...new Set([...process.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean), ...PLATFORM_ORIGINS])]
   : ['http://localhost:5173', 'http://127.0.0.1:5173', `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`, ...PLATFORM_ORIGINS];
 
-const VERCEL_PREVIEW_RE = /^https:\/\/afterhours(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+/** The main site, and Vercel's one-off addresses for it. Anyone can name a project of their own "afterhours-something". */
+const OUR_VERCEL_RE = /^https:\/\/afterhours-(?:zeta-rosy|[a-z0-9-]+-vikram01206s-projects)\.vercel\.app$/i;
+/** For playing host from a computer at home (HOST_AFTERHOURS.bat). Never on the real server. */
 const TUNNEL_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.(?:trycloudflare\.com|ts\.net)$/i;
 
 function isOriginAllowed(origin: string | undefined, host: string | undefined): boolean {
   if (!origin) return true;
   if (host && (origin === `https://${host}` || origin === `http://${host}`)) return true;
   if (ALLOWED_ORIGINS.includes(origin)) return true;
-  if (VERCEL_PREVIEW_RE.test(origin)) return true;
-  if (TUNNEL_ORIGIN_RE.test(origin)) return true;
+  if (OUR_VERCEL_RE.test(origin)) return true;
+  if (!process.env.RAILWAY_ENVIRONMENT && TUNNEL_ORIGIN_RE.test(origin)) return true;
   return false;
 }
-
-const AUTH_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
-
-const registerSchema = z.object({
-  email: z.string().trim().email().max(160),
-  displayName: z.string().trim().min(1).max(32),
-  password: z.string().min(8).max(128),
-});
-
-const loginSchema = z.object({
-  email: z.string().trim().email().max(160),
-  password: z.string().min(1).max(128),
-});
 
 const createRoomSchema = z.object({
   name: z.string().trim().max(60).optional(),
@@ -105,12 +118,13 @@ const updateRoomSchema = z.object({
 const joinRoomSchema = z.object({
   displayName: z.string().trim().min(1).max(32),
   password: z.string().max(64).optional(),
+  /** The token from an earlier visit, to take the same place again. */
+  seat: z.string().max(64).optional(),
 });
 
 const app = Fastify({
   logger: false,
   bodyLimit: 1024 * 1024,
-  trustProxy: true,
   routerOptions: { maxParamLength: 500 },
 });
 let initPromise: Promise<void> | null = null;
@@ -142,6 +156,8 @@ async function bootApp(): Promise<void> {
   }, new ItunesSongFacts(store));
   const rooms = new RoomManager(store, storage, providers, reco);
   const limiter = new RateLimiter();
+  // Never req.ip: that believes whatever address the caller writes in a header.
+  const visitor = (req: FastifyRequest) => visitorAddress(req.raw.socket.remoteAddress, req.headers);
 
   await app.register(cors, {
     origin: (origin, cb) => {
@@ -152,10 +168,24 @@ async function bootApp(): Promise<void> {
     },
     methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Room-Token', 'X-Room-Tokens', 'Range'],
-    credentials: true,
   });
   await app.register(multipart, {
     limits: { fileSize: SYNC_CONSTANTS.MAX_UPLOAD_BYTES, files: 1 },
+  });
+
+  app.addHook('onSend', async (_req, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    reply.header('X-Frame-Options', 'DENY');
+    const page = String(reply.getHeader('content-type') ?? '').startsWith('text/html');
+    reply.header('Content-Security-Policy', page ? PAGE_CSP : "default-src 'none'; frame-ancestors 'none'; sandbox");
+    return payload;
+  });
+  app.setErrorHandler((err: { statusCode?: number; message?: string; code?: string }, req, reply) => {
+    const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    if (status === 500) console.error('[error]', req.method, req.url.split('?')[0], err.message);
+    // What went wrong inside is for the log, not for whoever asked.
+    return reply.code(status).send({ error: status === 500 ? 'server_error' : 'bad_request', message: status === 500 ? 'Something went wrong. Try again.' : 'That request was not understood.' });
   });
 
   app.get('/api/health', async () => ({
@@ -172,8 +202,6 @@ async function bootApp(): Promise<void> {
     serverMs: Date.now(),
   }));
 
-  const DUMMY_PASSWORD_HASH = '00000000000000000000000000000000:' + '0'.repeat(128);
-
   const getAuthUser = (authorization: unknown) => {
     const raw = String(authorization ?? '');
     const token = raw.startsWith('Bearer ') ? raw.slice(7).trim() : '';
@@ -182,48 +210,7 @@ async function bootApp(): Promise<void> {
     return { tokenHash, user: store.getUserBySessionTokenHash(tokenHash) };
   };
 
-  // ── Lightweight Accounts (Guest-First + Saved Rooms Ownership) ─────────
-  app.post('/api/auth/register', async (req, reply) => {
-    if (!limiter.allow(`reg:${req.ip}`, 15, 60_000)) {
-      return reply.code(429).send({ error: 'rate_limited', message: 'Too many sign-up attempts.' });
-    }
-    const parsed = registerSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: 'invalid_input', message: 'Enter a valid name, email, and 8+ character password.' });
-    }
-    if (store.getUserByEmail(parsed.data.email)) {
-      return reply.code(409).send({ error: 'email_taken', message: 'An account with this email already exists.' });
-    }
-    const { user, passwordHash } = await makeUserRecord(parsed.data.email, parsed.data.displayName, parsed.data.password);
-    try {
-      store.createUser(user, passwordHash);
-    } catch (err) {
-      if (String(err).includes('UNIQUE constraint')) {
-        return reply.code(409).send({ error: 'email_taken', message: 'An account with this email already exists.' });
-      }
-      throw err;
-    }
-    const token = generateAuthToken();
-    store.createUserSession(hashSessionToken(token), user.id, AUTH_SESSION_TTL_MS);
-    return reply.code(201).send({ user, token });
-  });
-
-  app.post('/api/auth/login', async (req, reply) => {
-    if (!limiter.allow(`login:${req.ip}`, 25, 60_000)) {
-      return reply.code(429).send({ error: 'rate_limited', message: 'Too many sign-in attempts.' });
-    }
-    const parsed = loginSchema.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: 'invalid_input', message: 'Enter a valid email and password.' });
-    const found = store.getUserByEmail(parsed.data.email);
-    const valid = await verifyPassword(parsed.data.password, found?.passwordHash ?? DUMMY_PASSWORD_HASH);
-    if (!found || !valid) {
-      return reply.code(401).send({ error: 'bad_credentials', message: 'Incorrect email or password.' });
-    }
-    const token = generateAuthToken();
-    store.createUserSession(hashSessionToken(token), found.user.id, AUTH_SESSION_TTL_MS);
-    return { user: found.user, token };
-  });
-
+  // ── Accounts are gone. Anyone still signed in from before keeps their rooms until that runs out. ──
   app.get('/api/auth/me', async (req, reply) => {
     const auth = getAuthUser(req.headers.authorization);
     if (!auth?.user) return reply.code(401).send({ error: 'unauthorized' });
@@ -247,11 +234,11 @@ async function bootApp(): Promise<void> {
     if (misses.size > 5000) for (const key of misses.keys()) if (recentMisses(key).length === 0) misses.delete(key);
     misses.set(ip, [...recentMisses(ip), Date.now()]);
   };
-  const visitor = (req: FastifyRequest) => visitorAddress(req.raw.socket.remoteAddress, req.headers);
   const LOCKED_OUT = { error: 'too_many_tries', message: 'Too many wrong codes. Wait ten minutes, or ask for the link.' };
 
   // ── Rooms CRUD & History ───────────────────────────────────────────────
-  app.get('/api/rooms', async (req) => {
+  app.get('/api/rooms', async (req, reply) => {
+    if (!limiter.allow(`rooms:${visitor(req)}`, 90, 60_000)) return reply.code(429).send({ error: 'rate_limited' });
     const auth = getAuthUser(req.headers.authorization);
     const rawHostTokens = String(req.headers['x-room-tokens'] ?? '');
     const hostTokens = rawHostTokens
@@ -264,7 +251,7 @@ async function bootApp(): Promise<void> {
   });
 
   app.post('/api/rooms', async (req, reply) => {
-    if (!limiter.allow(`create:${req.ip}`, 20, 60_000)) {
+    if (!limiter.allow(`create:${visitor(req)}`, 15, 10 * 60_000)) {
       return reply.code(429).send({ error: 'rate_limited', message: 'Too many rooms created recently.' });
     }
     const parsed = createRoomSchema.safeParse(req.body);
@@ -291,7 +278,7 @@ async function bootApp(): Promise<void> {
   });
 
   app.get<{ Params: { code: string } }>('/api/rooms/:code', async (req, reply) => {
-    if (!limiter.allow(`getroom:${req.ip}`, 60, 60_000)) {
+    if (!limiter.allow(`getroom:${visitor(req)}`, 60, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
     if (tooManyMisses(visitor(req))) return reply.code(429).send(LOCKED_OUT);
@@ -309,9 +296,10 @@ async function bootApp(): Promise<void> {
   });
 
   app.patch<{ Params: { code: string } }>('/api/rooms/:code', async (req, reply) => {
-    if (!limiter.allow(`patchroom:${req.ip}`, 30, 60_000)) {
+    if (!limiter.allow(`patchroom:${visitor(req)}`, 30, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
+    if (tooManyMisses(visitor(req))) return reply.code(429).send(LOCKED_OUT);
     const parsed = updateRoomSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input', message: 'Invalid room update payload.' });
     const auth = getAuthUser(req.headers.authorization);
@@ -321,14 +309,16 @@ async function bootApp(): Promise<void> {
       return { room: updated };
     } catch (err) {
       const code = (err as { statusCode?: number }).statusCode ?? 400;
+      if (code === 404) noteMiss(visitor(req));
       return reply.code(code).send({ error: 'update_failed', message: err instanceof Error ? err.message : 'Unable to update room.' });
     }
   });
 
   app.delete<{ Params: { code: string } }>('/api/rooms/:code', async (req, reply) => {
-    if (!limiter.allow(`delroom:${req.ip}`, 20, 60_000)) {
+    if (!limiter.allow(`delroom:${visitor(req)}`, 20, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
+    if (tooManyMisses(visitor(req))) return reply.code(429).send(LOCKED_OUT);
     const auth = getAuthUser(req.headers.authorization);
     const roomToken = String(req.headers['x-room-token'] ?? '').trim() || null;
     try {
@@ -336,28 +326,32 @@ async function bootApp(): Promise<void> {
       return { ok: true };
     } catch (err) {
       const code = (err as { statusCode?: number }).statusCode ?? 400;
+      if (code === 404) noteMiss(visitor(req));
       return reply.code(code).send({ error: 'delete_failed', message: err instanceof Error ? err.message : 'Unable to delete room.' });
     }
   });
 
   app.get<{ Params: { code: string } }>('/api/rooms/:code/history', async (req, reply) => {
-    if (!limiter.allow(`hist:${req.ip}`, 40, 60_000)) {
+    if (!limiter.allow(`hist:${visitor(req)}`, 40, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
+    if (tooManyMisses(visitor(req))) return reply.code(429).send(LOCKED_OUT);
     const auth = getAuthUser(req.headers.authorization);
     const roomToken = String(req.headers['x-room-token'] ?? '').trim() || null;
     try {
       return { history: rooms.listHistory(req.params.code, { userId: auth?.user?.id ?? null, roomToken }) };
     } catch (err) {
       const code = (err as { statusCode?: number }).statusCode ?? 400;
+      if (code === 404) noteMiss(visitor(req));
       return reply.code(code).send({ error: 'history_failed', message: err instanceof Error ? err.message : 'Unable to load history.' });
     }
   });
 
   app.delete<{ Params: { code: string } }>('/api/rooms/:code/history', async (req, reply) => {
-    if (!limiter.allow(`clearhist:${req.ip}`, 20, 60_000)) {
+    if (!limiter.allow(`clearhist:${visitor(req)}`, 20, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
+    if (tooManyMisses(visitor(req))) return reply.code(429).send(LOCKED_OUT);
     const auth = getAuthUser(req.headers.authorization);
     const roomToken = String(req.headers['x-room-token'] ?? '').trim() || null;
     try {
@@ -369,11 +363,13 @@ async function bootApp(): Promise<void> {
       return { ok: true };
     } catch (err) {
       const code = (err as { statusCode?: number }).statusCode ?? 400;
+      if (code === 404) noteMiss(visitor(req));
       return reply.code(code).send({ error: 'clear_failed', message: err instanceof Error ? err.message : 'Unable to clear history.' });
     }
   });
 
   app.get<{ Params: { code: string } }>('/api/rooms/:code/session', async (req, reply) => {
+    if (!limiter.allow(`session:${visitor(req)}`, 60, 60_000)) return reply.code(429).send({ ok: false });
     const authHeader = String(req.headers.authorization ?? '');
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const auth = rooms.authenticateToken(req.params.code, token);
@@ -382,14 +378,14 @@ async function bootApp(): Promise<void> {
   });
 
   app.post<{ Params: { code: string } }>('/api/rooms/:code/join', async (req, reply) => {
-    if (!limiter.allow(`join:${req.ip}`, 40, 60_000)) {
+    if (!limiter.allow(`join:${visitor(req)}`, 40, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited', message: 'Too many join attempts.' });
     }
     if (tooManyMisses(visitor(req))) return reply.code(429).send(LOCKED_OUT);
     const parsed = joinRoomSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_input', message: 'Please enter a valid display name.' });
     try {
-      return await rooms.joinRoom(req.params.code, parsed.data.displayName, { password: parsed.data.password });
+      return await rooms.joinRoom(req.params.code, parsed.data.displayName, { password: parsed.data.password, seat: parsed.data.seat });
     } catch (err) {
       const typed = err as { statusCode?: number; code?: string };
       if (typed.code === 'not_found' || typed.code === 'invalid_password') noteMiss(visitor(req));
@@ -403,7 +399,7 @@ async function bootApp(): Promise<void> {
 
   // ── Search & Related ────────────────────────────────────────────────────
   app.get<{ Querystring: { q?: string; sources?: string; quality?: string } }>('/api/search', async (req, reply) => {
-    if (!limiter.allow(`search:${req.ip}`, 30, 60_000)) {
+    if (!limiter.allow(`search:${visitor(req)}`, 30, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited', message: 'Slow down searches slightly.' });
     }
     const q = (req.query.q ?? '').trim().slice(0, 140);
@@ -424,7 +420,7 @@ async function bootApp(): Promise<void> {
     s === 'youtube' || s === 'addon' || s === 'audius' || s === 'itunes' || s === 'archive' ? s : null;
 
   app.get<{ Params: { source: string; id: string }; Querystring: { title?: string; artist?: string } }>('/api/related/:source/:id', async (req, reply) => {
-    if (!limiter.allow(`related:${req.ip}`, 30, 60_000)) {
+    if (!limiter.allow(`related:${visitor(req)}`, 30, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
     const source = asStreamableSource(req.params.source);
@@ -441,7 +437,7 @@ async function bootApp(): Promise<void> {
     if (!source) {
       return reply.code(400).send({ error: 'invalid_source', message: 'Unsupported stream source.' });
     }
-    if (!limiter.allow(`stream:${req.ip}`, 90, 60_000)) {
+    if (!limiter.allow(`stream:${visitor(req)}`, 90, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
 
@@ -466,10 +462,7 @@ async function bootApp(): Promise<void> {
         // full, so a limit on the whole response would cut songs off part way.
         const connectTimer = setTimeout(() => upstreamAbort.abort(new Error('Stream source took too long to answer')), 15_000);
         try {
-          const upstream = await fetch(safeTarget.toString(), {
-            headers: upstreamHeaders,
-            signal: upstreamAbort.signal,
-          });
+          const upstream = await fetchPublic(safeTarget, { headers: upstreamHeaders, signal: upstreamAbort.signal });
           return { resolved, upstream };
         } finally {
           clearTimeout(connectTimer);
@@ -512,7 +505,7 @@ async function bootApp(): Promise<void> {
 
   // ── SSRF-Hardened CORS-Safe Artwork Proxy ───────────────────────────────
   app.get<{ Querystring: { url?: string } }>('/api/artwork', async (req, reply) => {
-    if (!limiter.allow(`art:${req.ip}`, 120, 60_000)) {
+    if (!limiter.allow(`art:${visitor(req)}`, 120, 60_000)) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
     const safeUrl = await validatePublicHttpUrl(req.query.url ?? '');
@@ -527,8 +520,9 @@ async function bootApp(): Promise<void> {
         return reply.code(403).send({ error: 'redirect_blocked' });
       }
       if (!res.ok || !res.body) return reply.code(res.status || 502).send();
-      const ct = res.headers.get('content-type') ?? '';
-      if (!ct.startsWith('image/')) return reply.code(415).send();
+      const ct = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+      // Not SVG: that is a document, and opened by itself it can run scripts as if it were ours.
+      if (!/^image\/(?:jpeg|png|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)$/.test(ct)) return reply.code(415).send();
       const declaredLen = Number(res.headers.get('content-length') ?? 0);
       if (declaredLen > MAX_ARTWORK_PROXY_BYTES) return reply.code(413).send();
 
@@ -553,7 +547,7 @@ async function bootApp(): Promise<void> {
   app.get<{ Querystring: { title?: string; artist?: string; durationSec?: string; source?: string; script?: string; pick?: string; trackId?: string } }>(
     '/api/lyrics',
     async (req, reply) => {
-      if (!limiter.allow(`lyrics:${req.ip}`, 40, 60_000)) {
+      if (!limiter.allow(`lyrics:${visitor(req)}`, 40, 60_000)) {
         return reply.code(429).send({ error: 'rate_limited' });
       }
       const title = (req.query.title ?? '').trim().slice(0, 180);
@@ -572,15 +566,42 @@ async function bootApp(): Promise<void> {
   );
 
   // ── Local Audio Uploads (streamed to disk, strict magic-byte check) ─────
+  let uploading = 0;
+  const readStart = async (path: string, bytes: number): Promise<Buffer> => {
+    const f = await open(path, 'r');
+    try {
+      const { buffer, bytesRead } = await f.read(Buffer.alloc(bytes), 0, bytes, 0);
+      return buffer.subarray(0, bytesRead);
+    } finally {
+      await f.close();
+    }
+  };
   app.post<{ Params: { code: string } }>('/api/rooms/:code/uploads', async (req, reply) => {
     const authHeader = String(req.headers.authorization ?? '');
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const auth = rooms.authenticateToken(req.params.code, token);
     if (!auth) return reply.code(401).send({ error: 'unauthorized', message: 'Valid room session token required.' });
 
+    if (!limiter.allow(`upload:${visitor(req)}`, 30, 10 * 60_000)) {
+      return reply.code(429).send({ error: 'rate_limited', message: 'That is a lot of files at once. Try again in a few minutes.' });
+    }
     if (store.listUploads(auth.room.code).length >= MAX_UPLOADS_PER_ROOM) {
       return reply.code(429).send({ error: 'room_quota', message: `Room upload limit (${MAX_UPLOADS_PER_ROOM}) reached.` });
     }
+
+    const roomFor = (bytes: number): string | null => {
+      if (store.uploadedBytes(auth.room.code) + bytes > MAX_ROOM_MB * MB) return `This room has used its ${MAX_ROOM_MB} MB for files. Delete one to make space.`;
+      if (store.uploadedBytes() + bytes > MAX_STORED_MB * MB) return 'There is no space for more files right now.';
+      return null;
+    };
+    // The browser says how big it is before sending it, so most refusals cost nothing.
+    const noRoom = roomFor(Number(req.headers['content-length']) || 0);
+    if (noRoom) return reply.code(413).send({ error: 'no_space', message: noRoom });
+    if (uploading >= MAX_UPLOADS_AT_ONCE) {
+      return reply.code(503).send({ error: 'busy', message: 'Other files are going up right now. Try again in a moment.' });
+    }
+    uploading++;
+    reply.raw.once('close', () => void uploading--);
 
     const file = await req.file();
     if (!file) return reply.code(400).send({ error: 'no_file', message: 'Attach an audio file to upload.' });
@@ -597,8 +618,10 @@ async function bootApp(): Promise<void> {
       const sizeBytes = statSync(tempPath).size;
       if (sizeBytes === 0) return reply.code(400).send({ error: 'empty_file', message: 'File is empty.' });
 
-      const fullBuf = readFileSync(tempPath);
-      const detected = sniffAudioMagic(fullBuf.subarray(0, 64));
+      const full = roomFor(sizeBytes);
+      if (full) return reply.code(413).send({ error: 'no_space', message: full });
+
+      const detected = sniffAudioMagic(await readStart(tempPath, 64));
       if (!detected) {
         return reply.code(415).send({ error: 'unsupported_type', message: 'Only valid MP3, WAV, FLAC, M4A, OGG, or WebM audio files are accepted.' });
       }
@@ -635,7 +658,7 @@ async function bootApp(): Promise<void> {
         // Keep filename fallback if metadata parsing fails
       }
 
-      await storage.putBuffer(storageKey, fullBuf, detected.mimeType);
+      await storage.putFile(storageKey, tempPath, detected.mimeType);
 
       const stored = {
         id: uploadId,
@@ -747,6 +770,20 @@ async function bootApp(): Promise<void> {
 
   // ── Multiplexed WebSocket Server (64 KB maxPayload guard) ───────────────
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  // A phone that loses its signal never says goodbye. Ask now and then, and let go of the ones
+  // that do not answer, or they would sit in the room for ever.
+  const answered = new WeakSet<WebSocket>();
+  const roll = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!answered.has(ws)) {
+        ws.terminate();
+        continue;
+      }
+      answered.delete(ws);
+      ws.ping();
+    }
+  }, ROLL_CALL_MS);
+  roll.unref();
 
   app.server.on('upgrade', (request, socket, head) => {
     const origin = request.headers.origin;
@@ -769,6 +806,11 @@ async function bootApp(): Promise<void> {
       socket.destroy();
       return;
     }
+    if (!limiter.allow(`ws:${visitorAddress(request.socket.remoteAddress, request.headers)}`, 90, 60_000)) {
+      socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     const token = url.searchParams.get('token') ?? '';
     const auth = rooms.authenticateToken(code, token);
     if (!auth) {
@@ -777,12 +819,15 @@ async function bootApp(): Promise<void> {
       return;
     }
     wss.handleUpgrade(request, socket, head, (ws) => {
+      answered.add(ws);
+      ws.on('pong', () => answered.add(ws));
       rooms.attachSocket(auth.room, auth.session, ws);
     });
   });
 
   const close = async () => {
     rooms.dispose();
+    clearInterval(roll);
     wss.close();
     await app.close();
   };

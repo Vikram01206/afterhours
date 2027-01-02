@@ -13,6 +13,12 @@ function groundFor(code: string, night: boolean) {
   return groundColour(GROUNDS[h % GROUNDS.length]!, night);
 }
 
+/** Who to show for a room. An older server also lists people who have left, one for each visit. */
+function facesIn({ members, memberCount }: RoomSummary): RoomSummary['members'] {
+  if (members.length <= memberCount) return members;
+  return members.filter((m, i) => members.findIndex((x) => x.displayName === m.displayName) === i).slice(0, memberCount);
+}
+
 /** Every room has a small poster of its own. The cover of what is playing goes over it. */
 function Sleeve({ room }: { room: RoomSummary }) {
   return (
@@ -222,7 +228,7 @@ export function Crate({
             {room.memberCount > 0 && (
               <div className="mt-4 flex items-center justify-center gap-3 md:justify-start">
                 <span className="flex -space-x-2">
-                  {room.members.slice(0, 5).map((m, i) => (
+                  {facesIn(room).slice(0, 5).map((m, i) => (
                     <span key={i} className="rounded-full">
                       <Avatar name={m.displayName} color={m.avatarColor} size={32} />
                     </span>

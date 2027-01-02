@@ -33,10 +33,13 @@ export function settingsTargetFrom(r: RoomSummary): RoomSettingsTarget {
 
 export function RoomSettingsSheet({
   target,
+  standingIn = false,
   onClose,
   onDeleted,
 }: {
   target: RoomSettingsTarget | null;
+  /** Host for now, while whoever started the room is away. Who gets in, and the room itself, are not theirs to change. */
+  standingIn?: boolean;
   onClose: () => void;
   onDeleted?: () => void;
 }) {
@@ -91,13 +94,17 @@ export function RoomSettingsSheet({
       await updateRoom(target.code, {
         name: form.name.trim() || target.name,
         description: form.description.trim(),
-        ...(!locked ? { clearPassword: true } : password.trim() ? { password: password.trim() } : {}),
-        isPublic: form.isPublic,
+        ...(standingIn
+          ? {}
+          : {
+              ...(!locked ? { clearPassword: true } : password.trim() ? { password: password.trim() } : {}),
+              isPublic: form.isPublic,
+              maxMembers: form.maxMembers,
+            }),
         hostOnlyControl: form.hostOnlyControl,
         doodleLocked: form.doodleLocked,
         autoplayEnabled: form.autoplayEnabled,
         crossfadeSec: form.crossfadeSec,
-        maxMembers: form.maxMembers,
       });
       onClose();
     }, 'Could not save the changes.');
@@ -135,21 +142,23 @@ export function RoomSettingsSheet({
               checked={form.hostOnlyControl}
               onChange={(hostOnlyControl) => change({ hostOnlyControl })}
             />
-            <Toggle
-              label="Show it to everyone"
-              note="Lists the room on the home page"
-              checked={form.isPublic}
-              onChange={(isPublic) => change({ isPublic })}
-            />
+            {!standingIn && (
+              <Toggle
+                label="Show it to everyone"
+                note="Lists the room on the home page"
+                checked={form.isPublic}
+                onChange={(isPublic) => change({ isPublic })}
+              />
+            )}
             <Toggle
               label="Protect the drawing"
               note="Nobody can draw on it or wipe it"
               checked={form.doodleLocked}
               onChange={(doodleLocked) => change({ doodleLocked })}
             />
-            <Toggle label="Ask for a password" checked={locked} onChange={setLocked} />
+            {!standingIn && <Toggle label="Ask for a password" checked={locked} onChange={setLocked} />}
           </div>
-          {locked && (
+          {locked && !standingIn && (
             <TextField
               className="mt-2"
               label={target.hasPassword ? 'New password (leave empty to keep the old one)' : 'Room password'}
@@ -169,7 +178,7 @@ export function RoomSettingsSheet({
                 options={[0, 3, 6, 9, 12].map((n) => ({ value: n, label: n ? `${n}s` : 'Off' }))}
               />
             </div>
-            <div>
+            {!standingIn && <div>
               <p className="mb-1.5 text-sm font-medium text-ink-2">Room for</p>
               <Choice
                 label="Most people allowed in"
@@ -177,7 +186,7 @@ export function RoomSettingsSheet({
                 onChange={(maxMembers) => change({ maxMembers })}
                 options={[12, 25, 50].map((n) => ({ value: n, label: `${n} people` }))}
               />
-            </div>
+            </div>}
           </div>
           {error && (
             <p role="alert" className="mt-4 text-base text-danger">
@@ -203,7 +212,7 @@ export function RoomSettingsSheet({
             >
               {confirming === 'history' ? 'Yes, clear it' : 'Clear history'}
             </Button>
-            <Button
+            {!standingIn && <Button
               kind="danger"
               className="flex-1"
               busy={busy && confirming === 'delete'}
@@ -218,7 +227,7 @@ export function RoomSettingsSheet({
               }}
             >
               {confirming === 'delete' ? 'Yes, delete it' : 'Delete room'}
-            </Button>
+            </Button>}
           </div>
         </form>
       )}

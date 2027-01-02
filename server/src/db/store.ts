@@ -94,7 +94,12 @@ export interface RoomStore {
   saveLyricAnchors(trackId: string, sourceId: string, anchors: readonly LyricAnchor[]): void;
   getArtistFacts(key: string, maxAgeMs: number): string | null;
   saveArtistFacts(key: string, json: string): void;
-  listExpiredRooms(cutoffMs: number): string[];
+  /** Rooms nobody has been in since then. Ones that were never used go sooner. */
+  listExpiredRooms(cutoffMs: number, unusedCutoffMs?: number): string[];
+  /** How much space uploads take, in one room or altogether. */
+  uploadedBytes(roomCode?: string): number;
+  /** Rooms started by whoever holds one of these tokens. */
+  roomsStartedBy(tokenHashes: readonly string[]): string[];
   createUser(user: AuthUser, passwordHash: string): void;
   getUserByEmail(email: string): { user: AuthUser; passwordHash: string } | null;
   getUserById(id: string): AuthUser | null;
@@ -108,6 +113,8 @@ export interface RoomStore {
   saveSession(session: StoredSession): void;
   getSession(roomCode: string, tokenHash: string): StoredSession | null;
   deleteSession(roomCode: string, tokenHash: string): void;
+  /** Everybody's place except the host's and these. */
+  deleteGuestSessions(roomCode: string, keepHashes: readonly string[]): void;
   addSignal(roomCode: string, signal: RoomSignal, maxKeep?: number): void;
   listSignals(roomCode: string, limit?: number): RoomSignal[];
 }
@@ -652,11 +659,31 @@ export class SqliteRoomStore implements RoomStore {
       .run(key, json, Date.now());
   }
 
-  listExpiredRooms(cutoffMs: number): string[] {
+  uploadedBytes(roomCode?: string): number {
+    const row = roomCode
+      ? this.db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS n FROM room_uploads WHERE room_code = ?').get(roomCode)
+      : this.db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS n FROM room_uploads').get();
+    return Number((row as { n: number }).n);
+  }
+
+  roomsStartedBy(tokenHashes: readonly string[]): string[] {
+    if (tokenHashes.length === 0) return [];
+    const rows = this.db
+      .prepare(`SELECT DISTINCT room_code FROM room_sessions WHERE is_host = 1 AND token_hash IN (${tokenHashes.map(() => '?').join(', ')})`)
+      .all(...tokenHashes) as { room_code: string }[];
+    return rows.map((r) => String(r.room_code));
+  }
+
+  listExpiredRooms(cutoffMs: number, unusedCutoffMs = cutoffMs): string[] {
     // Only auto-expire unowned ephemeral rooms; saved account rooms persist until deleted
     const rows = this.db
-      .prepare('SELECT code FROM rooms WHERE owner_user_id IS NULL AND last_active_at_ms < ?')
-      .all(cutoffMs) as { code: string }[];
+      .prepare(
+        `SELECT code FROM rooms WHERE owner_user_id IS NULL AND (last_active_at_ms < ? OR (
+           last_active_at_ms < ?
+           AND NOT EXISTS (SELECT 1 FROM room_history h WHERE h.room_code = rooms.code)
+           AND NOT EXISTS (SELECT 1 FROM room_uploads u WHERE u.room_code = rooms.code)))`,
+      )
+      .all(cutoffMs, unusedCutoffMs) as { code: string }[];
     return rows.map((r) => String(r.code));
   }
 
@@ -797,6 +824,13 @@ export class SqliteRoomStore implements RoomStore {
 
   deleteSession(roomCode: string, tokenHash: string): void {
     this.db.prepare('DELETE FROM room_sessions WHERE room_code = ? AND token_hash = ?').run(roomCode, tokenHash);
+  }
+
+  deleteGuestSessions(roomCode: string, keepHashes: readonly string[]): void {
+    const marks = keepHashes.map(() => '?').join(', ');
+    this.db
+      .prepare(`DELETE FROM room_sessions WHERE room_code = ? AND is_host = 0${marks ? ` AND token_hash NOT IN (${marks})` : ''}`)
+      .run(roomCode, ...keepHashes);
   }
 
   addSignal(roomCode: string, signal: RoomSignal, maxKeep = 600): void {

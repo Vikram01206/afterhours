@@ -29,6 +29,8 @@ export interface RoomMember {
   displayName: string;
   avatarColor: string;
   isHost: boolean;
+  /** Started this room, so may also delete it and change who gets in. Missing on older servers. */
+  startedRoom?: boolean;
   connected: boolean;
   joinedAtMs: number;
   lastSeenMs: number;

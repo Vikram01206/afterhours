@@ -27,6 +27,7 @@ import { useIsWide, useLocked } from '../lib/hooks';
 import { useRoomLight } from '../lib/light';
 import { langOf, splitTitle } from '../lib/titles';
 import { usePrefs } from '../lib/prefs';
+import { seatIn } from '../lib/seats';
 import { switchVersion, useNewVersion } from '../lib/version';
 import { useRoomStore } from '../state/useRoomStore';
 import { ChatPanel } from './ChatPanel';
@@ -101,7 +102,8 @@ function Door({ code, onLeave }: { code: string; onLeave: () => void }) {
         else if (r.ok) {
           const d = (await r.json()) as { hasPassword?: boolean; name?: string };
           if (!live) return;
-          setNeedsPassword(Boolean(d.hasPassword));
+          // Someone who has been let in before does not have to say the password again.
+          setNeedsPassword(Boolean(d.hasPassword) && !seatIn(code));
           setInfo({ name: d.name });
         }
       })
@@ -353,8 +355,10 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
   const roomName = useRoomStore((s) => s.roomName);
   const mood = useRoomStore((s) => s.roomDescription);
   const canManage = useRoomStore((s) =>
-    s.ownerUserId ? s.ownerUserId === s.authUser?.id : Boolean(s.you?.isHost),
+    Boolean(s.you?.startedRoom) || (s.ownerUserId && s.you?.startedRoom === undefined ? s.ownerUserId === s.authUser?.id : Boolean(s.you?.isHost)),
   );
+  // Someone standing in as host looks after the music, not the keys. Older servers do not say.
+  const startedRoom = useRoomStore((s) => s.you?.startedRoom ?? true);
   const leaveRoom = useRoomStore((s) => s.leaveRoom);
   const pushToast = useRoomStore((s) => s.pushToast);
   const setChatVisible = useRoomStore((s) => s.setChatVisible);
@@ -698,6 +702,7 @@ function Room({ code, onLeave, walkingIn }: { code: string; onLeave: () => void;
       />
       <RoomSettingsSheet
         target={showSettings ? { code, ...settings } : null}
+        standingIn={!startedRoom}
         onClose={() => setShowSettings(false)}
         onDeleted={onLeave}
       />
@@ -752,7 +757,7 @@ function useShortcuts({ onSearch, onSide, paused }: { onSearch: () => void; onSi
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (latest.current.paused || e.ctrlKey || e.metaKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
+      const target = e.target instanceof Element ? e.target : null;
       if (target?.closest('input, textarea, select, [contenteditable], [role="dialog"]')) return;
       const s = useRoomStore.getState();
       const locked = s.hostOnlyControl && !s.you?.isHost;

@@ -20,7 +20,13 @@ export function App() {
   }, [initAuth]);
 
   useEffect(() => {
-    const onPopState = () => setActiveCode(roomCodeFromPath());
+    const onPopState = () => {
+      const next = roomCodeFromPath();
+      // The browser's Back button leaves the room just like our own button does.
+      const { code, leaveRoom } = useRoomStore.getState();
+      if (code && code.toUpperCase() !== next) leaveRoom();
+      setActiveCode(next);
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);

@@ -38,6 +38,9 @@ Young Serif for titles and song names, Libre Franklin for controls, Libre Caslon
 - The tour is five short steps, six on a phone, shown once, and Skip is always there.
 - With the screen off, our own audio plays on with lock-screen buttons, and pausing there is only for you. YouTube stops its player, so YouTube songs keep the screen awake, and a phone that has been put down for a minute goes black by itself and plays on. Lyrics, chat and drawing stay lit. Pocket does it at once, and holding the screen brings the room back.
 - An open tab moves to a new version by itself, but never during a song, with friends in the room or with something half written. Then it offers a button.
+- One person, one place in a room. Leaving and coming back, on any visit, takes the same place again, and the browser's Back button leaves the room properly.
+- Whoever started a room gets it back when they return. Someone standing in as host looks after the music, but cannot change who gets in or delete the room.
+- The last song's words are never shown over the next song.
 - A host who refreshes is still the host. The role moves on after 20 seconds away.
 - The emoji button in chat is for computers. Phones have emoji on the keyboard.
 - Lyrics are for the right song or not shown. Tamil songs use Tamil script first, with English letters under it.
